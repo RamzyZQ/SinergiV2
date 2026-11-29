@@ -1,6 +1,5 @@
 import * as React from "react"
 import Link from "next/link"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -37,7 +36,6 @@ export default function AdminDashboardPage() {
 }
 
 async function AdminDashboardContent() {
-  await connection()
   const supabase = await createClient()
 
   // ✅ PERFORMANCE: Run all independent queries in parallel using Promise.all

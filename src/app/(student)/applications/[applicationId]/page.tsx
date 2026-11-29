@@ -5,6 +5,7 @@ import { AnnouncementCountdown } from "@/components/announcement-countdown"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { formatDateTimeJakarta } from "@/lib/datetime"
 import { createClient } from "@/lib/supabase/server"
 
 interface ApplicationDetailPageProps {
@@ -68,10 +69,13 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
       .order("created_at", { ascending: true }),
   ])
   if (documentsError) console.warn("Failed to load application documents:", documentsError.message)
-  const documentLinks = await Promise.all((documents || []).map(async (document) => {
-    const { data } = await supabase.storage.from("documents").createSignedUrl(document.storage_path, 300)
-    return { ...document, signedUrl: data?.signedUrl || null }
-  }))
+  const applicationDocuments = documents || []
+  const hasRejectedDocument = applicationDocuments.some(
+    (document) => document.status_verifikasi === "rejected"
+  )
+  const canRevise =
+    (application.status === "rejected" || hasRejectedDocument) &&
+    ["open", "verification"].includes(period.status)
 
   const criteriaMap = new Map<string, {
     id: string
@@ -103,12 +107,18 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
     not_passed: "Pengumuman hasil seleksi untuk pengajuan ini telah tersedia.",
   }
   const applicationDate = application.submitted_at || application.created_at
-  const formattedApplicationDate = new Intl.DateTimeFormat("id-ID", {
-    timeZone: "Asia/Jakarta",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date(applicationDate))
+  const formattedApplicationDate = formatDateTimeJakarta(applicationDate)
+  const statusMessage = hasRejectedDocument
+    ? "Ada berkas yang perlu diperbaiki. Baca catatan panitia pada berkas terkait, lalu kirim ulang pengajuan."
+    : statusMessages[application.status] || "Pengajuan sedang diproses panitia."
+  const progressIndex =
+    period.status === "published" || ["passed", "not_passed"].includes(application.status)
+      ? 3
+      : application.status === "draft"
+        ? 0
+        : application.status === "verified"
+          ? 2
+          : 1
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 py-2">
@@ -123,6 +133,77 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
         <StatusBadge status={application.status} size="md" />
       </div>
 
+      <nav aria-label="Tahapan seleksi" className="rounded-xl border bg-card p-4">
+        <ol className="grid grid-cols-4 gap-2">
+          {["Draf", "Terkirim", "Verifikasi", "Hasil"].map((label, index) => (
+            <li
+              key={label}
+              aria-current={progressIndex === index ? "step" : undefined}
+              className={`min-w-0 text-center text-xs sm:text-sm ${
+                index === progressIndex
+                  ? "font-semibold text-primary"
+                  : index < progressIndex
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground"
+              }`}
+            >
+              <span className={`mx-auto mb-2 flex size-8 items-center justify-center rounded-full border ${
+                index <= progressIndex
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-background text-muted-foreground"
+              }`}>
+                {index + 1}
+              </span>
+              <span className="block truncate">{label}</span>
+            </li>
+          ))}
+        </ol>
+      </nav>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <CalendarDays className="size-4 text-primary" aria-hidden="true" /> Status Pengajuan
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {statusMessage}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {application.submitted_at ? "Dikirim" : "Dibuat"} pada {formattedApplicationDate}
+          </p>
+          {application.catatan_admin && (
+            <div className="rounded-lg border border-border bg-muted/50 p-3 text-sm">
+              <p className="mb-1 font-semibold">Catatan panitia</p>
+              <p className="text-muted-foreground">{application.catatan_admin}</p>
+            </div>
+          )}
+          {hasRejectedDocument && (
+            <p role="status" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+              Setidaknya satu berkas ditolak. Periksa catatan pada bagian berkas di bawah.
+            </p>
+          )}
+          {period.status === "published" ? (
+            <Link href={`/result/${period.id}`}>
+              <Button size="sm">Lihat Hasil Seleksi</Button>
+            </Link>
+          ) : canRevise ? (
+            <Link href={`/apply/${period.id}`}>
+              <Button size="sm">Perbaiki & Kirim Ulang Pengajuan</Button>
+            </Link>
+          ) : application.status === "draft" && period.status === "open" ? (
+            <Link href={`/apply/${period.id}`}>
+              <Button size="sm">Lanjutkan Pengajuan</Button>
+            </Link>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      {period.status !== "published" && (
+        <AnnouncementCountdown announcementAt={period.tgl_pengumuman} />
+      )}
+
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -134,28 +215,31 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
             <p role="status" className="text-sm text-muted-foreground">
               Berkas pengajuan belum berhasil dimuat. Silakan buka kembali halaman ini beberapa saat lagi.
             </p>
-          ) : documentLinks.length ? (
-            <ul className="divide-y rounded-lg border border-[#DCE5F1]">
-              {documentLinks.map((document) => (
-                <li key={document.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          ) : applicationDocuments.length ? (
+            <ul className="divide-y rounded-lg border border-border">
+              {applicationDocuments.map((document) => (
+                <li
+                  key={document.id}
+                  className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
+                    document.status_verifikasi === "rejected" ? "bg-destructive/5" : ""
+                  }`}
+                >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#263449]">{document.jenis}</p>
-                    {document.catatan && <p className="mt-1 text-xs text-[#8492A6]">Catatan: {document.catatan}</p>}
+                    <p className="text-sm font-medium text-foreground">{document.jenis}</p>
+                    {document.catatan && (
+                      <p className="mt-1 text-xs text-muted-foreground">Catatan: {document.catatan}</p>
+                    )}
                   </div>
                   <div className="flex items-center gap-3">
                     <StatusBadge status={document.status_verifikasi} size="sm" />
-                    {document.signedUrl ? (
-                      <a
-                        href={document.signedUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2456A6] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2456A6]/40"
-                      >
-                        Lihat berkas <ExternalLink className="size-3.5" aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span className="text-xs text-[#8492A6]">Pratinjau tidak tersedia</span>
-                    )}
+                    <a
+                      href={`/api/student/documents/${document.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Lihat berkas <ExternalLink className="size-3.5" aria-hidden="true" />
+                    </a>
                   </div>
                 </li>
               ))}
@@ -163,62 +247,6 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
           ) : (
             <p className="text-sm text-muted-foreground">Belum ada berkas yang diunggah untuk pengajuan ini.</p>
           )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <CalendarDays className="size-4 text-primary" aria-hidden="true" /> Status Pengajuan
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            {statusMessages[application.status] || "Pengajuan sedang diproses panitia."}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {application.submitted_at ? "Dikirim" : "Dibuat"} pada {formattedApplicationDate}
-          </p>
-          {application.catatan_admin && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-              <p className="mb-1 font-semibold">Catatan panitia</p>
-              <p>{application.catatan_admin}</p>
-            </div>
-          )}
-          {application.status === "draft" && period.status === "open" && (
-            <Link href={`/apply/${period.id}`}><Button size="sm">Lanjutkan Pengajuan</Button></Link>
-          )}
-          {period.status === "published" && (
-            <Link href={`/result/${period.id}`}><Button size="sm">Lihat Hasil Seleksi</Button></Link>
-          )}
-        </CardContent>
-      </Card>
-
-      {period.status === "published" ? (
-        <Card className="border-emerald-200 bg-emerald-50/60">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-5">
-            <p className="text-sm font-medium text-emerald-900">Pengumuman hasil seleksi sudah tersedia.</p>
-            <Link href={`/result/${period.id}`} className="text-sm font-semibold text-primary underline underline-offset-4">
-              Buka pengumuman
-            </Link>
-          </CardContent>
-        </Card>
-      ) : (
-        <AnnouncementCountdown announcementAt={period.tgl_pengumuman} />
-      )}
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <UserRound className="size-4 text-primary" aria-hidden="true" /> Data Mahasiswa
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <DetailField label="Nama Lengkap" value={profile?.nama || "Belum diisi"} />
-          <DetailField label="Email" value={user.email || "-"} />
-          <DetailField label="NIM" value={profile?.nim || "Belum diisi"} />
-          <DetailField label="Program Studi" value={profile?.prodi || "Belum diisi"} />
-          <DetailField label="Semester" value={profile?.semester ? String(profile.semester) : "Belum diisi"} />
         </CardContent>
       </Card>
 
@@ -248,6 +276,21 @@ export default async function StudentApplicationDetailPage({ params }: Applicati
           ) : (
             <p className="text-sm text-muted-foreground">Belum ada data kriteria pada pengajuan ini.</p>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <UserRound className="size-4 text-primary" aria-hidden="true" /> Data Mahasiswa
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <DetailField label="Nama Lengkap" value={profile?.nama || "Belum diisi"} />
+          <DetailField label="Email" value={user.email || "-"} />
+          <DetailField label="NIM" value={profile?.nim || "Belum diisi"} />
+          <DetailField label="Program Studi" value={profile?.prodi || "Belum diisi"} />
+          <DetailField label="Semester" value={profile?.semester ? String(profile.semester) : "Belum diisi"} />
         </CardContent>
       </Card>
 

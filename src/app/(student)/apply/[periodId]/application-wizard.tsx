@@ -41,7 +41,6 @@ import {
   saveApplicationDraft,
   submitApplication,
   uploadDocumentAction,
-  getDocumentSignedUrlAction,
   deleteDocumentAction,
 } from "./actions"
 
@@ -68,6 +67,7 @@ export interface ApplicationWizardProps {
     status: string
     submitted_at: string | null
   }
+  canRevise: boolean
   initialProfile: {
     nama: string
     nim: string | null
@@ -119,13 +119,17 @@ const DEFAULT_DOC_TYPES = [
 export function ApplicationWizard({
   period,
   application,
+  canRevise,
   initialProfile,
   criteriaList,
   initialValues,
   initialDocuments,
 }: ApplicationWizardProps) {
   const router = useRouter()
-  const isReadOnly = application.status !== "draft" || period.status !== "open"
+  const isRevision = canRevise && ["open", "verification"].includes(period.status)
+  const isReadOnly =
+    !(application.status === "draft" && period.status === "open") &&
+    !isRevision
 
   // Step state (1 to 5)
   const [currentStep, setCurrentStep] = React.useState(1)
@@ -157,10 +161,13 @@ export function ApplicationWizard({
   const [lastSavedTime, setLastSavedTime] = React.useState<string | null>(null)
   const [submitDialogOpen, setSubmitDialogOpen] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
+  const submittingRef = React.useRef(false)
   const [submitError, setSubmitError] = React.useState<string | null>(null)
+  const [asyncActionMessage, setAsyncActionMessage] = React.useState<string | null>(null)
 
   // Uploading state per document type
   const [uploadingJenis, setUploadingJenis] = React.useState<string | null>(null)
+  const [deletingDocumentId, setDeletingDocumentId] = React.useState<string | null>(null)
 
   // Classify criteria into steps
   const academicCriteria = criteriaList.filter((c) => {
@@ -219,24 +226,31 @@ export function ApplicationWizard({
       selected_scale_id: v.selected_scale_id,
     }))
 
-    const res = await saveApplicationDraft({
-      application_id: application.id,
-      period_id: period.id,
-      nama,
-      nim,
-      prodi,
-      semester: typeof semester === "number" ? semester : null,
-      values: valuesArray,
-    })
+    try {
+      const res = await saveApplicationDraft({
+        application_id: application.id,
+        period_id: period.id,
+        nama,
+        nim,
+        prodi,
+        semester: typeof semester === "number" ? semester : null,
+        values: valuesArray,
+      })
 
-    if (res.success && res.data) {
-      setSavingStatus("saved")
-      setSaveError(null)
-      setLastSavedTime(res.data.savedAt)
-      return true
-    } else {
+      if (res.success && res.data) {
+        setSavingStatus("saved")
+        setSaveError(null)
+        setLastSavedTime(res.data.savedAt)
+        return true
+      }
+
       setSavingStatus("error")
       setSaveError(res.error || "Draf gagal disimpan.")
+      return false
+    } catch (error) {
+      console.error("Failed to save application draft:", error)
+      setSavingStatus("error")
+      setSaveError("Draf gagal disimpan karena gangguan koneksi. Coba kembali.")
       return false
     }
   }, [
@@ -318,73 +332,86 @@ export function ApplicationWizard({
     formData.append("applicationId", application.id)
     formData.append("periodId", period.id)
 
-    const res = await uploadDocumentAction(formData)
-    setUploadingJenis(null)
-
-    if (res.success && res.data) {
-      setDocuments((prev) => {
-        const filtered = prev.filter((d) => d.jenis !== jenis)
-        return [
-          ...filtered,
-          {
-            id: res.data!.id,
-            jenis: res.data!.jenis,
-            storage_path: res.data!.storage_path,
-            status_verifikasi: "pending",
-            catatan: null,
-            created_at: new Date().toISOString(),
-          },
-        ]
-      })
-    } else {
-      alert(res.error || "Gagal mengunggah berkas")
-    }
-  }
-
-  // Document preview handler (signed URL)
-  const handlePreviewDocument = async (storagePath: string) => {
-    const res = await getDocumentSignedUrlAction(storagePath)
-    if (res.success && res.data?.signedUrl) {
-      window.open(res.data.signedUrl, "_blank", "noopener,noreferrer")
-    } else {
-      alert(res.error || "Tidak dapat memuat berkas")
+    try {
+      const res = await uploadDocumentAction(formData)
+      if (res.success && res.data) {
+        setAsyncActionMessage(null)
+        setDocuments((prev) => {
+          const filtered = prev.filter((d) => d.jenis !== jenis)
+          return [
+            ...filtered,
+            {
+              id: res.data!.id,
+              jenis: res.data!.jenis,
+              storage_path: res.data!.storage_path,
+              status_verifikasi: "pending",
+              catatan: null,
+              created_at: new Date().toISOString(),
+            },
+          ]
+        })
+      } else {
+        setAsyncActionMessage(res.error || "Gagal mengunggah berkas.")
+      }
+    } catch (error) {
+      console.error("Failed to upload application document:", error)
+      setAsyncActionMessage("Berkas gagal diunggah karena gangguan koneksi. Coba kembali.")
+    } finally {
+      setUploadingJenis(null)
+      e.target.value = ""
     }
   }
 
   // Document delete handler
-  const handleDeleteDocument = async (docId: string, storagePath: string) => {
+  const handleDeleteDocument = async (docId: string) => {
     if (isReadOnly) return
     if (!confirm("Apakah Anda yakin ingin menghapus berkas ini?")) return
 
-    const res = await deleteDocumentAction(docId, storagePath, period.id)
-    if (res.success) {
-      setDocuments((prev) => prev.filter((d) => d.id !== docId))
-    } else {
-      alert(res.error || "Gagal menghapus berkas")
+    setDeletingDocumentId(docId)
+    try {
+      const res = await deleteDocumentAction(docId, period.id)
+      if (res.success) {
+        setAsyncActionMessage(null)
+        setDocuments((prev) => prev.filter((d) => d.id !== docId))
+      } else {
+        setAsyncActionMessage(res.error || "Gagal menghapus berkas.")
+      }
+    } catch (error) {
+      console.error("Failed to delete application document:", error)
+      setAsyncActionMessage("Berkas gagal dihapus karena gangguan koneksi. Coba kembali.")
+    } finally {
+      setDeletingDocumentId(null)
     }
   }
 
   // Final submission handler
   const handleFinalSubmit = async () => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     setSubmitting(true)
     setSubmitError(null)
 
-    const saved = await performSave()
-    if (!saved) {
+    try {
+      const saved = await performSave()
+      if (!saved) {
+        setSubmitError("Draf belum berhasil disimpan. Periksa kelengkapan data lalu coba kembali.")
+        return
+      }
+
+      const res = await submitApplication(application.id, period.id)
+      if (res.success) {
+        setSubmitDialogOpen(false)
+        router.push("/dashboard")
+        router.refresh()
+      } else {
+        setSubmitError(res.error || "Gagal mengirim formulir pendaftaran")
+      }
+    } catch (error) {
+      console.error("Failed to submit application:", error)
+      setSubmitError("Pengajuan gagal dikirim karena gangguan koneksi. Coba kembali.")
+    } finally {
+      submittingRef.current = false
       setSubmitting(false)
-      setSubmitError("Draf belum berhasil disimpan. Periksa koneksi lalu coba kembali.")
-      return
-    }
-
-    const res = await submitApplication(application.id, period.id)
-    setSubmitting(false)
-
-    if (res.success) {
-      setSubmitDialogOpen(false)
-      router.push("/dashboard")
-      router.refresh()
-    } else {
-      setSubmitError(res.error || "Gagal mengirim formulir pendaftaran")
     }
   }
 
@@ -397,12 +424,34 @@ export function ApplicationWizard({
   const uploadedMandatoryDocsCount = DEFAULT_DOC_TYPES.filter(
     (d) => d.required && documents.some((doc) => doc.jenis === d.jenis)
   ).length
+  const missingCriteria = criteriaList.filter(
+    (criterion) =>
+      !values[criterion.id] ||
+      (values[criterion.id].nilai_mentah === null &&
+        values[criterion.id].selected_scale_id === null)
+  )
+  const isCriterionMissing = (criterionId: string) =>
+    !values[criterionId] ||
+    (values[criterionId].nilai_mentah === null &&
+      values[criterionId].selected_scale_id === null)
+  const missingDocuments = DEFAULT_DOC_TYPES.filter(
+    (definition) =>
+      definition.required && !documents.some((document) => document.jenis === definition.jenis)
+  )
+  const isProfileComplete =
+    !!nama.trim() &&
+    !!nim.trim() &&
+    !!prodi.trim() &&
+    typeof semester === "number" &&
+    Number.isInteger(semester) &&
+    semester >= 1 &&
+    semester <= 14
 
   const isFormComplete =
     filledCriteriaCount === totalCriteriaCount &&
     uploadedMandatoryDocsCount === mandatoryDocsCount &&
-    !!nama &&
-    !!nim
+    isProfileComplete &&
+    !documents.some((document) => document.status_verifikasi === "rejected")
 
   const stepLabels = [
     { num: 1, title: "Akademik", icon: GraduationCap },
@@ -413,6 +462,13 @@ export function ApplicationWizard({
   ]
 
   const progressPercentage = (currentStep / 5) * 100
+  const missingProfileFields = [
+    !nama.trim() && "Nama lengkap",
+    !nim.trim() && "NIM",
+    !prodi.trim() && "Program studi",
+    !(typeof semester === "number" && Number.isInteger(semester) && semester >= 1 && semester <= 14) &&
+      "Semester (1–14)",
+  ].filter((field): field is string => Boolean(field))
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in-50 duration-300">
@@ -422,12 +478,16 @@ export function ApplicationWizard({
           <FileCheck className="size-5 text-blue-600 mt-0.5 shrink-0" />
           <div className="space-y-1">
             <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-200">
-              {application.status !== "draft"
+              {canRevise
+                ? "Pengajuan Memerlukan Perbaikan"
+                : application.status !== "draft"
                 ? "Formulir Pendaftaran Sudah Terkirim"
                 : "Pendaftaran Tidak Lagi Bisa Diubah"}
             </h4>
             <p className="text-xs text-blue-700 dark:text-blue-300">
-              {application.status !== "draft" ? (
+              {canRevise ? (
+                "Perbaikan hanya dapat dilakukan saat periode sedang dibuka atau berada pada tahap verifikasi."
+              ) : application.status !== "draft" ? (
                 <>
                   Berkas Anda telah diajukan pada{" "}
                   {application.submitted_at
@@ -442,6 +502,21 @@ export function ApplicationWizard({
             </p>
           </div>
         </div>
+      )}
+
+      {canRevise && isRevision && (
+        <div role="status" className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100">
+          <AlertTriangle className="mt-0.5 size-5 shrink-0" />
+          <p className="text-sm">
+            Pengajuan dikembalikan untuk diperbaiki. Perbarui data atau berkas yang ditolak, lalu kirim ulang untuk diverifikasi.
+          </p>
+        </div>
+      )}
+
+      {asyncActionMessage && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-foreground">
+          {asyncActionMessage}
+        </p>
       )}
 
       {/* Period Header */}
@@ -498,6 +573,29 @@ export function ApplicationWizard({
           </div>
         )}
       </div>
+
+      {!isProfileComplete && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold">Profil mahasiswa belum lengkap</p>
+            <p className="mt-1 text-xs">
+              Lengkapi {missingProfileFields.join(", ")} sebelum pengajuan dapat dikirim agar dokumen seleksi berisi data yang benar.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isReadOnly || savingStatus === "saving"}
+            onClick={async () => {
+              const saved = await performSave()
+              if (saved) router.push("/profile")
+            }}
+          >
+            Lengkapi Profil
+          </Button>
+        </div>
+      )}
 
       {/* Stepper Progress Bar */}
       <div className="space-y-3 bg-card p-4 rounded-xl border shadow-2xs">
@@ -569,7 +667,12 @@ export function ApplicationWizard({
                   }}
                   disabled={isReadOnly}
                   placeholder="Contoh: Ahmad Fauzi"
+                  aria-invalid={!nama.trim()}
+                  aria-describedby="nama-hint"
                 />
+                <p id="nama-hint" className={`text-xs ${nama.trim() ? "text-muted-foreground" : "text-destructive"}`}>
+                  {nama.trim() ? "Pastikan nama sesuai data resmi." : "Nama lengkap wajib diisi sebelum pengajuan dikirim."}
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -583,7 +686,12 @@ export function ApplicationWizard({
                   }}
                   disabled={isReadOnly}
                   placeholder="Contoh: 210101001"
+                  aria-invalid={!nim.trim()}
+                  aria-describedby="nim-hint"
                 />
+                <p id="nim-hint" className={`text-xs ${nim.trim() ? "text-muted-foreground" : "text-destructive"}`}>
+                  {nim.trim() ? " " : "NIM wajib diisi sebelum pengajuan dikirim."}
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -597,7 +705,12 @@ export function ApplicationWizard({
                   }}
                   disabled={isReadOnly}
                   placeholder="Contoh: Sistem Informasi"
+                  aria-invalid={!prodi.trim()}
+                  aria-describedby="prodi-hint"
                 />
+                <p id="prodi-hint" className={`text-xs ${prodi.trim() ? "text-muted-foreground" : "text-destructive"}`}>
+                  {prodi.trim() ? " " : "Program studi wajib diisi sebelum pengajuan dikirim."}
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -616,7 +729,23 @@ export function ApplicationWizard({
                   }}
                   disabled={isReadOnly}
                   placeholder="1 - 14"
+                  aria-invalid={
+                    typeof semester !== "number" ||
+                    !Number.isInteger(semester) ||
+                    semester < 1 ||
+                    semester > 14
+                  }
+                  aria-describedby="semester-hint"
                 />
+                <p id="semester-hint" className={`text-xs ${
+                  typeof semester === "number" && Number.isInteger(semester) && semester >= 1 && semester <= 14
+                    ? "text-muted-foreground"
+                    : "text-destructive"
+                }`}>
+                  {typeof semester === "number" && Number.isInteger(semester) && semester >= 1 && semester <= 14
+                    ? "Semester aktif."
+                    : "Semester wajib berupa angka 1 sampai 14."}
+                </p>
               </div>
             </div>
 
@@ -651,10 +780,14 @@ export function ApplicationWizard({
                             id={`crit-${criterion.id}`}
                             disabled={isReadOnly}
                             value={currentValue?.selected_scale_id ?? ""}
+                            aria-invalid={isCriterionMissing(criterion.id)}
+                            aria-describedby={`crit-hint-${criterion.id}`}
                             onChange={(e) =>
                               handleScaleSelect(criterion.id, e.target.value)
                             }
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring"
+                            className={`w-full h-9 rounded-md border bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring ${
+                              isCriterionMissing(criterion.id) ? "border-destructive focus:ring-destructive" : "border-input"
+                            }`}
                           >
                             <option value="">-- Pilih Rentang Nilai --</option>
                             {criterion.criteria_scales.map((scale) => (
@@ -663,8 +796,10 @@ export function ApplicationWizard({
                               </option>
                             ))}
                           </select>
-                          <p className="text-[11px] text-muted-foreground">
-                            Pilih rentang nilai yang sesuai dengan transkrip nilai akademik Anda.
+                          <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                            {isCriterionMissing(criterion.id)
+                              ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                              : "Pilih rentang nilai yang sesuai dengan transkrip nilai akademik Anda."}
                           </p>
                         </div>
                       ) : (
@@ -675,6 +810,8 @@ export function ApplicationWizard({
                             step="0.01"
                             disabled={isReadOnly}
                             value={currentValue?.nilai_mentah ?? ""}
+                            aria-invalid={isCriterionMissing(criterion.id)}
+                            aria-describedby={`crit-hint-${criterion.id}`}
                             onChange={(e) =>
                               handleNumericInput(
                                 criterion.id,
@@ -683,8 +820,10 @@ export function ApplicationWizard({
                             }
                             placeholder="Masukkan nilai (misal: 3.75)"
                           />
-                          <p className="text-[11px] text-muted-foreground">
-                            Masukkan angka riil sesuai berkas resmi.
+                          <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                            {isCriterionMissing(criterion.id)
+                              ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                              : "Masukkan angka riil sesuai berkas resmi."}
                           </p>
                         </div>
                       )}
@@ -751,10 +890,14 @@ export function ApplicationWizard({
                             id={`crit-${criterion.id}`}
                             disabled={isReadOnly}
                             value={currentValue?.selected_scale_id ?? ""}
+                            aria-invalid={isCriterionMissing(criterion.id)}
+                            aria-describedby={`crit-hint-${criterion.id}`}
                             onChange={(e) =>
                               handleScaleSelect(criterion.id, e.target.value)
                             }
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring"
+                            className={`w-full h-9 rounded-md border bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring ${
+                              isCriterionMissing(criterion.id) ? "border-destructive focus:ring-destructive" : "border-input"
+                            }`}
                           >
                             <option value="">-- Pilih Rentang Penghasilan / Kategori --</option>
                             {criterion.criteria_scales.map((scale) => (
@@ -763,8 +906,10 @@ export function ApplicationWizard({
                               </option>
                             ))}
                           </select>
-                          <p className="text-[11px] text-muted-foreground">
-                            Pilih opsi yang paling sesuai dengan dokumen slip gaji atau SKTM terlampir.
+                          <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                            {isCriterionMissing(criterion.id)
+                              ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                              : "Pilih opsi yang paling sesuai dengan dokumen slip gaji atau SKTM terlampir."}
                           </p>
                         </div>
                       ) : (
@@ -774,6 +919,8 @@ export function ApplicationWizard({
                             type="number"
                             disabled={isReadOnly}
                             value={currentValue?.nilai_mentah ?? ""}
+                            aria-invalid={isCriterionMissing(criterion.id)}
+                            aria-describedby={`crit-hint-${criterion.id}`}
                             onChange={(e) =>
                               handleNumericInput(
                                 criterion.id,
@@ -782,8 +929,10 @@ export function ApplicationWizard({
                             }
                             placeholder="Contoh: 2000000"
                           />
-                          <p className="text-[11px] text-muted-foreground">
-                            Masukkan nominal angka tanpa titik atau koma.
+                          <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                            {isCriterionMissing(criterion.id)
+                              ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                              : "Masukkan nominal angka tanpa titik atau koma."}
                           </p>
                         </div>
                       )}
@@ -842,10 +991,14 @@ export function ApplicationWizard({
                           id={`crit-${criterion.id}`}
                           disabled={isReadOnly}
                           value={currentValue?.selected_scale_id ?? ""}
+                          aria-invalid={isCriterionMissing(criterion.id)}
+                          aria-describedby={`crit-hint-${criterion.id}`}
                           onChange={(e) =>
                             handleScaleSelect(criterion.id, e.target.value)
                           }
-                          className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring"
+                          className={`w-full h-9 rounded-md border bg-background px-3 py-1 text-sm shadow-2xs focus:outline-none focus:ring-2 focus:ring-ring ${
+                            isCriterionMissing(criterion.id) ? "border-destructive focus:ring-destructive" : "border-input"
+                          }`}
                         >
                           <option value="">-- Pilih Tingkat Prestasi / Pengalaman --</option>
                           {criterion.criteria_scales.map((scale) => (
@@ -854,8 +1007,10 @@ export function ApplicationWizard({
                             </option>
                           ))}
                         </select>
-                        <p className="text-[11px] text-muted-foreground">
-                          Pilih tingkatan capaian prestasi tertinggi yang dibuktikan dengan sertifikat.
+                        <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                          {isCriterionMissing(criterion.id)
+                            ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                            : "Pilih tingkatan capaian prestasi tertinggi yang dibuktikan dengan sertifikat."}
                         </p>
                       </div>
                     ) : (
@@ -865,6 +1020,8 @@ export function ApplicationWizard({
                           type="number"
                           disabled={isReadOnly}
                           value={currentValue?.nilai_mentah ?? ""}
+                          aria-invalid={isCriterionMissing(criterion.id)}
+                          aria-describedby={`crit-hint-${criterion.id}`}
                           onChange={(e) =>
                             handleNumericInput(
                               criterion.id,
@@ -873,6 +1030,11 @@ export function ApplicationWizard({
                           }
                           placeholder="Masukkan angka capaian"
                         />
+                        <p id={`crit-hint-${criterion.id}`} className={`text-[11px] ${isCriterionMissing(criterion.id) ? "text-destructive" : "text-muted-foreground"}`}>
+                          {isCriterionMissing(criterion.id)
+                            ? "Kriteria wajib diisi sebelum pengajuan dikirim."
+                            : "Masukkan angka capaian sesuai dokumen pendukung."}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -932,11 +1094,27 @@ export function ApplicationWizard({
                       <p className="text-xs text-muted-foreground">
                         {docDef.desc}
                       </p>
+                      {!isReadOnly &&
+                        docDef.required &&
+                        (!uploaded || uploaded.status_verifikasi === "rejected") && (
+                          <p
+                            id={`doc-error-${docDef.jenis}`}
+                            className="text-xs text-destructive"
+                          >
+                            {uploaded
+                              ? "Berkas ini ditolak. Unggah pengganti sebelum mengirim ulang."
+                              : "Berkas wajib ini belum diunggah."}
+                          </p>
+                        )}
                     </div>
 
                     {/* Upload Status Card / Area */}
                     {uploaded ? (
-                      <div className="p-3 rounded-lg bg-muted/40 border space-y-2">
+                      <div className={`p-3 rounded-lg border space-y-2 ${
+                        uploaded.status_verifikasi === "rejected"
+                          ? "border-destructive/30 bg-destructive/5"
+                          : "bg-muted/40"
+                      }`}>
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 truncate">
                             <FileText className="size-4 text-primary shrink-0" />
@@ -951,40 +1129,62 @@ export function ApplicationWizard({
                         </div>
 
                         {uploaded.catatan && (
-                          <div className="text-[11px] p-2 rounded bg-rose-50 text-rose-800 border border-rose-200">
+                          <div className="text-[11px] p-2 rounded bg-destructive/5 text-foreground border border-destructive/30">
                             <strong>Catatan Penolakan:</strong> {uploaded.catatan}
                           </div>
                         )}
 
                         <div className="flex items-center gap-2 pt-1 border-t">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            onClick={() =>
-                              handlePreviewDocument(uploaded.storage_path)
-                            }
-                            className="gap-1 text-xs"
+                          <a
+                            href={`/api/student/documents/${uploaded.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-input bg-background px-2.5 text-xs font-medium shadow-2xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <Eye className="size-3" />
                             Lihat Berkas
-                          </Button>
+                          </a>
+
+                          {!isReadOnly && (
+                            <label className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-input bg-background px-2.5 text-xs font-medium shadow-2xs transition-colors hover:bg-accent hover:text-accent-foreground focus-within:ring-2 focus-within:ring-ring">
+                              <input
+                                type="file"
+                                accept=".pdf,image/jpeg,image/png"
+                                aria-invalid={
+                                  docDef.required &&
+                                  uploaded.status_verifikasi === "rejected"
+                                }
+                                aria-describedby={
+                                  docDef.required &&
+                                  uploaded.status_verifikasi === "rejected"
+                                    ? `doc-error-${docDef.jenis}`
+                                    : undefined
+                                }
+                                onChange={(e) =>
+                                  handleFileUpload(e, docDef.jenis)
+                                }
+                                className="sr-only"
+                                disabled={uploadingJenis !== null}
+                              />
+                              Ganti Berkas
+                            </label>
+                          )}
 
                           {!isReadOnly && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="xs"
-                              onClick={() =>
-                                handleDeleteDocument(
-                                  uploaded.id,
-                                  uploaded.storage_path
-                                )
-                              }
+                              disabled={deletingDocumentId === uploaded.id}
+                              onClick={() => handleDeleteDocument(uploaded.id)}
                               className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 gap-1 text-xs ml-auto"
                             >
-                              <Trash2 className="size-3" />
-                              Hapus
+                              {deletingDocumentId === uploaded.id ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="size-3" />
+                              )}
+                              {deletingDocumentId === uploaded.id ? "Menghapus..." : "Hapus"}
                             </Button>
                           )}
                         </div>
@@ -1014,11 +1214,15 @@ export function ApplicationWizard({
                                   <input
                                     type="file"
                                     accept=".pdf,image/jpeg,image/png"
+                                    aria-invalid={docDef.required}
+                                    aria-describedby={
+                                      docDef.required ? `doc-error-${docDef.jenis}` : undefined
+                                    }
                                     onChange={(e) =>
                                       handleFileUpload(e, docDef.jenis)
                                     }
                                     className="hidden"
-                                    disabled={isReadOnly}
+                                    disabled={isReadOnly || uploadingJenis !== null}
                                   />
                                   <span className="inline-flex items-center justify-center rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition-colors">
                                     Pilih Berkas
@@ -1031,11 +1235,15 @@ export function ApplicationWizard({
                                     type="file"
                                     accept="image/*"
                                     capture="environment"
+                                    aria-invalid={docDef.required}
+                                    aria-describedby={
+                                      docDef.required ? `doc-error-${docDef.jenis}` : undefined
+                                    }
                                     onChange={(e) =>
                                       handleFileUpload(e, docDef.jenis)
                                     }
                                     className="hidden"
-                                    disabled={isReadOnly}
+                                    disabled={isReadOnly || uploadingJenis !== null}
                                   />
                                   <span className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium hover:bg-muted transition-colors">
                                     <Camera className="size-3" />
@@ -1105,6 +1313,26 @@ export function ApplicationWizard({
                 </p>
               </div>
             </div>
+
+            {!isFormComplete && (
+              <ul
+                role="alert"
+                className="list-disc space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-foreground"
+              >
+                {missingProfileFields.length > 0 && (
+                  <li>Lengkapi data profil: {missingProfileFields.join(", ")}.</li>
+                )}
+                {missingCriteria.length > 0 && (
+                  <li>Isi kriteria berikut: {missingCriteria.map((criterion) => criterion.nama).join(", ")}.</li>
+                )}
+                {missingDocuments.length > 0 && (
+                  <li>Unggah dokumen wajib: {missingDocuments.map((document) => document.jenis).join(", ")}.</li>
+                )}
+                {documents.some((document) => document.status_verifikasi === "rejected") && (
+                  <li>Ganti dokumen yang ditolak panitia sebelum mengirim ulang.</li>
+                )}
+              </ul>
+            )}
 
             {/* Summary Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1247,7 +1475,8 @@ export function ApplicationWizard({
             }
             setCurrentStep((prev) => Math.max(prev - 1, 1))
           }}
-          className="gap-1.5 border-[#2456A6]/35 text-[#2456A6] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#2456A6] hover:bg-[#EAF2FF] hover:text-[#173B70] hover:shadow-md active:translate-y-0 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-[#2456A6]/40"
+          disabled={savingStatus === "saving" || submitting}
+          className="gap-1.5 border-border text-primary shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary hover:bg-primary/10 hover:text-primary hover:shadow-md active:translate-y-0 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4" />
           {currentStep === 1 ? "Kembali ke Dashboard" : "Sebelumnya"}
@@ -1290,7 +1519,7 @@ export function ApplicationWizard({
           </DialogHeader>
 
           {submitError && (
-            <div className="p-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs">
+            <div role="alert" className="p-3 rounded-lg bg-destructive/5 text-foreground border border-destructive/30 text-xs">
               {submitError}
             </div>
           )}

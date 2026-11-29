@@ -1,13 +1,23 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { PublishView } from "./publish-view"
 
 interface PublishPageProps {
   params: Promise<{ id: string }>
 }
 
-export default async function AdminPublishPage({ params }: PublishPageProps) {
+export default function AdminPublishPage({ params }: PublishPageProps) {
+  return (
+    <React.Suspense fallback={<PublishPageFallback />}>
+      <AdminPublishContent params={params} />
+    </React.Suspense>
+  )
+}
+
+async function AdminPublishContent({ params }: PublishPageProps) {
   const { id: periodId } = await params
   const supabase = await createClient()
 
@@ -80,19 +90,19 @@ export default async function AdminPublishPage({ params }: PublishPageProps) {
 
   const hasAwardees = totalPassed > 0
 
-  // 4. Fetch notification logs
+  // 4. Fetch notification logs for this period only
   const { data: rawLogs } = await supabase
     .from("notifications")
     .select("id, user_id, judul, status_kirim, created_at")
+    .eq("period_id", periodId)
     .eq("jenis", "result_published")
     .order("created_at", { ascending: false })
-    .limit(20)
+    .limit(500)
 
   const logUserIds = (rawLogs || []).map((l) => l.user_id)
-  const { data: profiles } = await supabase
-    .from("profiles")
-    .select("id, nama, nim")
-    .in("id", logUserIds)
+  const { data: profiles } = logUserIds.length
+    ? await supabase.from("profiles").select("id, nama, nim").in("id", logUserIds)
+    : { data: [] }
 
   const profileMap = new Map((profiles || []).map((p) => [p.id, p]))
 
@@ -129,5 +139,62 @@ export default async function AdminPublishPage({ params }: PublishPageProps) {
       }}
       notificationLogs={notificationLogs}
     />
+  )
+}
+
+function PublishPageFallback() {
+  return (
+    <div className="space-y-6 pb-20" aria-busy="true">
+      <div className="p-4 rounded-xl border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-2">
+          <Skeleton className="h-5 w-64" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </div>
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-8 w-20" />
+          <Skeleton className="h-8 w-24" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6">
+          <Card className="shadow-2xs">
+            <CardHeader className="space-y-2">
+              <Skeleton className="h-5 w-52" />
+              <Skeleton className="h-3.5 w-72 max-w-full" />
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {Array.from({ length: 4 }, (_, index) => (
+                <Skeleton key={index} className="h-11 w-full rounded-lg" />
+              ))}
+              <Skeleton className="h-10 w-full mt-4" />
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="lg:col-span-6 space-y-4">
+          <Card className="shadow-2xs">
+            <CardHeader>
+              <Skeleton className="h-5 w-56" />
+            </CardHeader>
+            <CardContent className="grid grid-cols-3 gap-3">
+              {Array.from({ length: 3 }, (_, index) => (
+                <Skeleton key={index} className="h-16 w-full rounded-lg" />
+              ))}
+            </CardContent>
+          </Card>
+          <Card className="shadow-2xs">
+            <CardHeader>
+              <Skeleton className="h-5 w-48" />
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {Array.from({ length: 3 }, (_, index) => (
+                <Skeleton key={index} className="h-10 w-full" />
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
   )
 }

@@ -28,10 +28,23 @@ export interface ExportData {
   aggregateDominanceMatrix?: number[][]
 }
 
+/**
+ * Prefixes formula-triggering characters with an apostrophe to prevent CSV/Excel injection.
+ */
+export function sanitizeExcelText(value: string | null | undefined, fallback = "-"): string {
+  if (!value || value.length === 0) {
+    if (fallback === "-") return "-"
+    return /^[=+\-@\t\r]/.test(fallback) ? `'${fallback}` : fallback
+  }
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+}
+
 export async function generateScholarshipExcel(data: ExportData): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook()
   workbook.creator = "Sinergi ELECTRE Scholarship System"
   workbook.created = new Date()
+
+  const safePeriodName = sanitizeExcelText(data.periodName, "Periode")
 
   // -------------------------------------------------------------------------
   // SHEET 1: Hasil & Perankingan
@@ -43,7 +56,7 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
   // Title Block
   sheet1.mergeCells("A1:H1")
   const titleCell = sheet1.getCell("A1")
-  titleCell.value = `HASIL SELEKSI BEASISWA: ${data.periodName.toUpperCase()}`
+  titleCell.value = `HASIL SELEKSI BEASISWA: ${safePeriodName.toUpperCase()}`
   titleCell.font = { bold: true, size: 14, color: { argb: "FFFFFFFF" } }
   titleCell.fill = {
     type: "pattern",
@@ -96,9 +109,9 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
   data.rankings.forEach((r, idx) => {
     const row = sheet1.addRow([
       `#${r.ranking}`,
-      r.name,
-      r.nim || "-",
-      r.prodi || "-",
+      sanitizeExcelText(r.name),
+      sanitizeExcelText(r.nim),
+      sanitizeExcelText(r.prodi),
       r.dominasi,
       r.didominasi,
       r.netScore > 0 ? `+${r.netScore}` : r.netScore,
@@ -161,7 +174,11 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
     views: [{ showGridLines: true }],
   })
 
-  const critHeaders = ["Peringkat", "Nama Pelamar", ...data.criteria.map((c) => `${c.name} (${c.weight}%)`)]
+  const critHeaders = [
+    "Peringkat",
+    "Nama Pelamar",
+    ...data.criteria.map((c) => sanitizeExcelText(`${c.name} (${c.weight}%)`)),
+  ]
   const row2Header = sheet2.addRow(critHeaders)
   row2Header.height = 24
   row2Header.eachCell((cell) => {
@@ -176,7 +193,7 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
 
   data.rankings.forEach((r) => {
     const vals = data.criteria.map((c) => r.scores[c.id] ?? 0)
-    const row = sheet2.addRow([`#${r.ranking}`, r.name, ...vals])
+    const row = sheet2.addRow([`#${r.ranking}`, sanitizeExcelText(r.name), ...vals])
     row.height = 20
     row.eachCell((cell, colNumber) => {
       cell.font = { size: 10 }
@@ -201,7 +218,7 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
   })
 
   sheet3.addRow(["Parameter Sistem", "Nilai"])
-  sheet3.addRow(["Nama Periode", data.periodName])
+  sheet3.addRow(["Nama Periode", safePeriodName])
   sheet3.addRow(["Kuota Penerima", data.quota])
   sheet3.addRow(["Threshold Concordance (c)", data.thresholdC])
   sheet3.addRow(["Threshold Discordance (d)", data.thresholdD])
@@ -210,7 +227,12 @@ export async function generateScholarshipExcel(data: ExportData): Promise<Buffer
 
   sheet3.addRow(["ID Kriteria", "Nama Kriteria", "Tipe", "Bobot (%)"])
   data.criteria.forEach((c) => {
-    sheet3.addRow([c.id, c.name, c.type.toUpperCase(), c.weight])
+    sheet3.addRow([
+      sanitizeExcelText(c.id),
+      sanitizeExcelText(c.name),
+      c.type.toUpperCase(),
+      c.weight,
+    ])
   })
 
   sheet3.columns = [{ width: 25 }, { width: 30 }, { width: 15 }, { width: 15 }]

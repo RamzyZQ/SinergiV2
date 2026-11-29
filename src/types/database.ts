@@ -286,7 +286,15 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: 'documents_application_id_fkey';
+            columns: ['application_id'];
+            isOneToOne: false;
+            referencedRelation: 'applications';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       calculation_runs: {
         Row: {
@@ -400,6 +408,7 @@ export type Database = {
         Row: {
           id: string;
           user_id: string;
+          period_id: string | null;
           jenis: Database['public']['Enums']['notification_type'];
           judul: string;
           pesan: string | null;
@@ -411,6 +420,7 @@ export type Database = {
         Insert: {
           id?: string;
           user_id: string;
+          period_id?: string | null;
           jenis: Database['public']['Enums']['notification_type'];
           judul: string;
           pesan?: string | null;
@@ -422,6 +432,7 @@ export type Database = {
         Update: {
           id?: string;
           user_id?: string;
+          period_id?: string | null;
           jenis?: Database['public']['Enums']['notification_type'];
           judul?: string;
           pesan?: string | null;
@@ -440,6 +451,13 @@ export type Database = {
       is_admin: {
         Args: Record<string, never>;
         Returns: boolean;
+      };
+      publish_period: {
+        Args: {
+          p_period_id: string;
+          p_run_id: string;
+        };
+        Returns: undefined;
       };
       get_student_application_form: {
         Args: {

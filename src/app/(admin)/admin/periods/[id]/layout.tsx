@@ -1,6 +1,5 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { StatusBadge } from "@/components/status-badge"
 import { PeriodWorkspaceTabs } from "@/components/period-workspace-tabs"
@@ -33,7 +32,6 @@ async function PeriodWorkspaceContent({
   children,
 }: PeriodLayoutProps) {
   const { id } = await params
-  await connection()
   const supabase = await createClient()
 
   const { data: period, error } = await supabase

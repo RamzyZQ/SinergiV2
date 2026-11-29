@@ -6,6 +6,7 @@ import { updateProfile, type ProfileActionState } from "./actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { formatDateTimeJakarta } from "@/lib/datetime"
 
 type ProfileData = {
   nama?: string | null
@@ -50,7 +51,8 @@ export function ProfileForm({ email, profile }: { email: string; profile: Profil
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label htmlFor="nim">Nomor Induk Mahasiswa (NIM)</Label>
-          <Input id="nim" name="nim" defaultValue={profile?.nim || ""} placeholder="Contoh: 210101001" />
+          <Input id="nim" name="nim" defaultValue={profile?.nim || ""} placeholder="Contoh: 210101001" required />
+          <p className="text-xs text-muted-foreground">NIM diperlukan untuk identifikasi pengajuan dan dokumen hasil seleksi.</p>
         </div>
 
         <div className="space-y-2">
@@ -63,7 +65,9 @@ export function ProfileForm({ email, profile }: { email: string; profile: Profil
             max="14"
             defaultValue={profile?.semester ?? ""}
             placeholder="1 - 14"
+            required
           />
+          <p className="text-xs text-muted-foreground">Masukkan semester aktif, dari 1 sampai 14.</p>
         </div>
       </div>
 
@@ -74,7 +78,9 @@ export function ProfileForm({ email, profile }: { email: string; profile: Profil
           name="prodi"
           defaultValue={profile?.prodi || ""}
           placeholder="Contoh: Teknik Informatika"
+          required
         />
+        <p className="text-xs text-muted-foreground">Program studi harus diisi agar tercantum dengan benar pada dokumen seleksi.</p>
       </div>
 
       {profile?.privacy_consented_at && (
@@ -82,7 +88,7 @@ export function ProfileForm({ email, profile }: { email: string; profile: Profil
           <ShieldCheck className="size-4 text-emerald-600 shrink-0" />
           <span>
             Persetujuan privasi tercatat pada:{" "}
-            {new Date(profile.privacy_consented_at).toLocaleString("id-ID")}
+            {formatDateTimeJakarta(profile.privacy_consented_at)}
           </span>
         </div>
       )}

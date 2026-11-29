@@ -25,9 +25,10 @@ export async function GET(
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
-      .single()
+      .eq("role", "admin")
+      .maybeSingle()
 
-    if (!roleData || roleData.role !== "admin") {
+    if (!roleData) {
       return new NextResponse("Forbidden", { status: 403 })
     }
 
@@ -72,16 +73,20 @@ export async function GET(
 
     const appIds = (rawResults || []).map((r) => r.application_id)
 
-    const { data: apps } = await supabase
-      .from("applications")
-      .select("id, user_id")
-      .in("id", appIds)
+    const { data: apps } = appIds.length
+      ? await supabase
+          .from("applications")
+          .select("id, user_id")
+          .in("id", appIds)
+      : { data: [] as Array<{ id: string; user_id: string }> }
 
     const userIds = (apps || []).map((a) => a.user_id)
-    const { data: profiles } = await supabase
-      .from("profiles")
-      .select("id, nama, nim, prodi")
-      .in("id", userIds)
+    const { data: profiles } = userIds.length
+      ? await supabase
+          .from("profiles")
+          .select("id, nama, nim, prodi")
+          .in("id", userIds)
+      : { data: [] as Array<{ id: string; nama: string | null; nim: string | null; prodi: string | null }> }
 
     const profileMap = new Map((profiles || []).map((p) => [p.id, p]))
     const appUserMap = new Map((apps || []).map((a) => [a.id, a.user_id]))
@@ -132,7 +137,6 @@ export async function GET(
     })
   } catch (err: unknown) {
     console.error("Error generating PDF:", err)
-    const message = err instanceof Error ? err.message : "Internal Server Error"
-    return new NextResponse("Gagal menghasilkan file PDF: " + message, { status: 500 })
+    return new NextResponse("Gagal menghasilkan file PDF. Silakan coba lagi.", { status: 500 })
   }
 }

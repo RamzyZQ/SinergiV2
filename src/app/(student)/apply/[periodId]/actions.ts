@@ -14,6 +14,69 @@ export interface ActionResponse<T = unknown> {
   error?: string
 }
 
+type EditableApplicationClient = Awaited<ReturnType<typeof createClient>>
+
+async function getEditableApplication(
+  supabase: EditableApplicationClient,
+  applicationId: string,
+  periodId: string,
+  userId: string
+) {
+  const { data: application, error: applicationError } = await supabase
+    .from("applications")
+    .select("id, status, period_id")
+    .eq("id", applicationId)
+    .eq("user_id", userId)
+    .maybeSingle()
+
+  if (applicationError || !application || application.period_id !== periodId) {
+    return { success: false as const, error: "Pendaftaran tidak ditemukan." }
+  }
+
+  const [{ data: period, error: periodError }, { data: documents, error: documentsError }] =
+    await Promise.all([
+      supabase
+        .from("scholarship_periods")
+        .select("id, status, nama")
+        .eq("id", periodId)
+        .maybeSingle(),
+      supabase
+        .from("documents")
+        .select("status_verifikasi")
+        .eq("application_id", applicationId),
+    ])
+
+  if (periodError || !period) {
+    return { success: false as const, error: "Periode pendaftaran tidak ditemukan." }
+  }
+  if (documentsError) {
+    return { success: false as const, error: "Status berkas belum berhasil diperiksa. Silakan coba kembali." }
+  }
+
+  const hasRejectedDocument = (documents || []).some(
+    (document) => document.status_verifikasi === "rejected"
+  )
+  const revisionWindow = ["open", "verification"].includes(period.status)
+  const isDraft = application.status === "draft" && period.status === "open"
+  const isRejectedApplication =
+    application.status === "rejected" && revisionWindow
+  const isRejectedDocumentRevision =
+    hasRejectedDocument &&
+    revisionWindow &&
+    ["submitted", "verified"].includes(application.status)
+
+  if (!isDraft && !isRejectedApplication && !isRejectedDocumentRevision) {
+    return {
+      success: false as const,
+      error: period.status === "open" || period.status === "verification"
+        ? "Pengajuan ini tidak sedang menunggu revisi."
+        : "Periode pendaftaran sudah ditutup dan tidak dapat diubah.",
+    }
+  }
+
+  return { success: true as const, application, period, hasRejectedDocument }
+}
+
 // ---------------------------------------------------------------------------
 // 1. Save Application Draft
 // ---------------------------------------------------------------------------
@@ -37,41 +100,13 @@ export async function saveApplicationDraft(
     return { success: false, error: "Sesi telah berakhir. Silakan masuk kembali." }
   }
 
-  // Verify application exists, belongs to user, and is in draft
-  const { data: app, error: appErr } = await supabase
-    .from("applications")
-    .select("id, status, period_id")
-    .eq("id", parsed.data.application_id)
-    .eq("user_id", user.id)
-    .single()
-
-  if (appErr || !app) {
-    return { success: false, error: "Pendaftaran tidak ditemukan." }
-  }
-
-  if (app.status !== "draft") {
-    return {
-      success: false,
-      error: "Pendaftaran ini sudah dikirim dan tidak dapat diubah.",
-    }
-  }
-
-  if (app.period_id !== parsed.data.period_id) {
-    return { success: false, error: "Periode pendaftaran tidak sesuai." }
-  }
-
-  const { data: period, error: periodErr } = await supabase
-    .from("scholarship_periods")
-    .select("status")
-    .eq("id", app.period_id)
-    .single()
-
-  if (periodErr || !period || period.status !== "open") {
-    return {
-      success: false,
-      error: "Periode pendaftaran sudah ditutup dan tidak dapat diubah.",
-    }
-  }
+  const editable = await getEditableApplication(
+    supabase,
+    parsed.data.application_id,
+    parsed.data.period_id,
+    user.id
+  )
+  if (!editable.success) return { success: false, error: editable.error }
 
   // Update profile identity if provided
   if (parsed.data.nama || parsed.data.nim || parsed.data.prodi || parsed.data.semester) {
@@ -106,11 +141,30 @@ export async function saveApplicationDraft(
     return { success: false, error: "Gagal menyimpan data kriteria." }
   }
 
+  if (
+    editable.application.status !== "draft" &&
+    editable.application.status !== "rejected" &&
+    editable.hasRejectedDocument
+  ) {
+    const { error: statusError } = await supabase
+      .from("applications")
+      .update({ status: "rejected", updated_at: new Date().toISOString() })
+      .eq("id", editable.application.id)
+      .eq("user_id", user.id)
+      .eq("status", editable.application.status)
+
+    if (statusError) {
+      console.error("Error marking application for revision:", statusError)
+      return { success: false, error: "Data revisi tersimpan, tetapi status pengajuan gagal diperbarui." }
+    }
+  }
+
   // Touch application updated_at
   const { error: updateErr } = await supabase
     .from("applications")
     .update({ updated_at: new Date().toISOString() })
     .eq("id", parsed.data.application_id)
+    .eq("user_id", user.id)
 
   if (updateErr) {
     console.error("Error updating application timestamp:", updateErr)
@@ -122,6 +176,9 @@ export async function saveApplicationDraft(
     minute: "2-digit",
     second: "2-digit",
   })
+
+  revalidatePath(`/apply/${parsed.data.period_id}`)
+  revalidatePath("/dashboard")
 
   return {
     success: true,
@@ -146,41 +203,27 @@ export async function submitApplication(
     return { success: false, error: "Sesi telah berakhir. Silakan masuk kembali." }
   }
 
-  // Verify application
-  const { data: app, error: appErr } = await supabase
-    .from("applications")
-    .select("id, status, period_id")
-    .eq("id", applicationId)
-    .eq("user_id", user.id)
-    .single()
+  const editable = await getEditableApplication(
+    supabase,
+    applicationId,
+    periodId,
+    user.id
+  )
+  if (!editable.success) return { success: false, error: editable.error }
+  const { application: app, period } = editable
 
-  if (appErr || !app) {
-    return { success: false, error: "Pendaftaran tidak ditemukan." }
-  }
-
-  if (app.status !== "draft") {
+  if (!["draft", "rejected"].includes(app.status)) {
     return {
       success: false,
-      error: "Pendaftaran ini sudah dikirim sebelumnya.",
+      error: "Simpan revisi terlebih dahulu sebelum mengirim ulang pengajuan.",
     }
   }
 
-  if (app.period_id !== periodId) {
-    return { success: false, error: "Periode pendaftaran tidak sesuai." }
-  }
-
-  // Check period status
-  const { data: period } = await supabase
-    .from("scholarship_periods")
-    .select("id, status, nama")
-    .eq("id", periodId)
-    .single()
-
-  if (!period || period.status !== "open") {
-    return {
-      success: false,
-      error: "Periode beasiswa sedang ditutup atau belum dibuka untuk pendaftaran.",
-    }
+  const canSubmit =
+    (app.status === "draft" && period.status === "open") ||
+    (app.status === "rejected" && ["open", "verification"].includes(period.status))
+  if (!canSubmit) {
+    return { success: false, error: "Periode ini tidak sedang menerima pengajuan atau revisi." }
   }
 
   // Check all criteria have been filled
@@ -216,22 +259,60 @@ export async function submitApplication(
     }
   }
 
-  // Check uploaded documents
-  const { data: docs } = await supabase
+  // Check required documents and ensure rejected files have been replaced.
+  const { data: docs, error: docsError } = await supabase
     .from("documents")
-    .select("id, jenis")
+    .select("id, jenis, status_verifikasi")
     .eq("application_id", applicationId)
 
-  if (!docs || docs.length === 0) {
+  if (docsError) {
+    return { success: false, error: "Gagal memeriksa kelengkapan berkas." }
+  }
+
+  const requiredDocuments = [
+    "Transkrip Nilai",
+    "Slip Gaji / Bukti Penghasilan",
+    "Kartu Tanda Mahasiswa",
+  ]
+  const missingDocuments = requiredDocuments.filter(
+    (jenis) => !docs?.some((document) => document.jenis === jenis)
+  )
+  if (missingDocuments.length > 0) {
     return {
       success: false,
-      error: "Anda belum mengunggah dokumen wajib yang disyaratkan.",
+      error: `Lengkapi dokumen wajib sebelum mengirim: ${missingDocuments.join(", ")}.`,
+    }
+  }
+  if (docs?.some((document) => document.status_verifikasi === "rejected")) {
+    return {
+      success: false,
+      error: "Ganti semua berkas yang ditolak panitia sebelum mengirim ulang.",
+    }
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("nim, prodi, semester")
+    .eq("id", user.id)
+    .maybeSingle()
+  if (
+    profileError ||
+    !profile?.nim?.trim() ||
+    !profile.prodi?.trim() ||
+    typeof profile.semester !== "number" ||
+    !Number.isInteger(profile.semester) ||
+    profile.semester < 1 ||
+    profile.semester > 14
+  ) {
+    return {
+      success: false,
+      error: "Lengkapi NIM, program studi, dan semester pada profil sebelum mengirim pengajuan.",
     }
   }
 
   // Submit the application
   const nowIso = new Date().toISOString()
-  const { error: updateErr } = await supabase
+  const { data: submittedApplication, error: updateErr } = await supabase
     .from("applications")
     .update({
       status: "submitted",
@@ -239,23 +320,19 @@ export async function submitApplication(
       updated_at: nowIso,
     })
     .eq("id", applicationId)
+    .eq("user_id", user.id)
+    .eq("status", app.status)
+    .select("id")
+    .maybeSingle()
 
-  if (updateErr) {
+  if (updateErr || !submittedApplication) {
     return {
       success: false,
-      error: "Gagal memperbarui status pendaftaran. Silakan coba kembali.",
+      error: updateErr
+        ? "Gagal memperbarui status pendaftaran. Silakan coba kembali."
+        : "Status pengajuan berubah. Muat ulang halaman sebelum mencoba lagi.",
     }
   }
-
-  // Create notification for student
-  await supabase.from("notifications").insert({
-    user_id: user.id,
-    jenis: "application_verified", // closest type or notification_type
-    judul: "Pendaftaran Beasiswa Berhasil Dikirim",
-    pesan: `Pendaftaran Anda untuk ${period.nama} berhasil diajukan dan sedang menunggu proses verifikasi berkas oleh panitia.`,
-    dibaca: false,
-    status_kirim: "sent",
-  })
 
   revalidatePath(`/apply/${periodId}`)
   revalidatePath("/dashboard")
@@ -308,20 +385,8 @@ export async function uploadDocumentAction(
     }
   }
 
-  // Verify application is in draft
-  const { data: app } = await supabase
-    .from("applications")
-    .select("status")
-    .eq("id", applicationId)
-    .eq("user_id", user.id)
-    .single()
-
-  if (!app || app.status !== "draft") {
-    return {
-      success: false,
-      error: "Tidak dapat mengunggah berkas karena pendaftaran sudah dikirim.",
-    }
-  }
+  const editable = await getEditableApplication(supabase, applicationId, periodId, user.id)
+  if (!editable.success) return { success: false, error: editable.error }
 
   // Sanitize file name & generate storage path
   const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_")
@@ -389,6 +454,22 @@ export async function uploadDocumentAction(
     docId = newDoc.id
   }
 
+  if (
+    editable.application.status !== "draft" &&
+    editable.application.status !== "rejected"
+  ) {
+    const { error: statusError } = await supabase
+      .from("applications")
+      .update({ status: "rejected", updated_at: new Date().toISOString() })
+      .eq("id", applicationId)
+      .eq("user_id", user.id)
+      .eq("status", editable.application.status)
+    if (statusError) {
+      console.error("Error marking application for revision:", statusError)
+      return { success: false, error: "Berkas tersimpan, tetapi status revisi gagal diperbarui." }
+    }
+  }
+
   revalidatePath(`/apply/${periodId}`)
 
   return {
@@ -406,7 +487,7 @@ export async function uploadDocumentAction(
 // 4. Get Short-lived Signed URL for Document Preview
 // ---------------------------------------------------------------------------
 export async function getDocumentSignedUrlAction(
-  storagePath: string
+  documentId: string
 ): Promise<ActionResponse<{ signedUrl: string }>> {
   const supabase = await createClient()
   const {
@@ -417,10 +498,30 @@ export async function getDocumentSignedUrlAction(
     return { success: false, error: "Sesi telah berakhir. Silakan masuk kembali." }
   }
 
-  // Generate 5-minute signed URL
+  const { data: document, error: documentError } = await supabase
+    .from("documents")
+    .select("id, application_id, storage_path")
+    .eq("id", documentId)
+    .maybeSingle()
+
+  if (documentError || !document) {
+    return { success: false, error: "Berkas tidak ditemukan." }
+  }
+
+  const { data: application, error: applicationError } = await supabase
+    .from("applications")
+    .select("id")
+    .eq("id", document.application_id)
+    .eq("user_id", user.id)
+    .maybeSingle()
+
+  if (applicationError || !application) {
+    return { success: false, error: "Anda tidak memiliki akses ke berkas ini." }
+  }
+
   const { data, error } = await supabase.storage
     .from("documents")
-    .createSignedUrl(storagePath, 300)
+    .createSignedUrl(document.storage_path, 300)
 
   if (error || !data) {
     return {
@@ -440,7 +541,6 @@ export async function getDocumentSignedUrlAction(
 // ---------------------------------------------------------------------------
 export async function deleteDocumentAction(
   documentId: string,
-  storagePath: string,
   periodId: string
 ): Promise<ActionResponse> {
   const supabase = await createClient()
@@ -452,14 +552,51 @@ export async function deleteDocumentAction(
     return { success: false, error: "Sesi telah berakhir." }
   }
 
-  // Remove from storage
-  await supabase.storage.from("documents").remove([storagePath])
+  const { data: document, error: documentError } = await supabase
+    .from("documents")
+    .select("id, application_id, storage_path")
+    .eq("id", documentId)
+    .maybeSingle()
+  if (documentError || !document) {
+    return { success: false, error: "Berkas tidak ditemukan." }
+  }
+
+  const editable = await getEditableApplication(
+    supabase,
+    document.application_id,
+    periodId,
+    user.id
+  )
+  if (!editable.success) return { success: false, error: editable.error }
+
+  if (
+    editable.application.status !== "draft" &&
+    editable.application.status !== "rejected"
+  ) {
+    const { error: statusError } = await supabase
+      .from("applications")
+      .update({ status: "rejected", updated_at: new Date().toISOString() })
+      .eq("id", editable.application.id)
+      .eq("user_id", user.id)
+      .eq("status", editable.application.status)
+    if (statusError) {
+      return { success: false, error: "Status pengajuan tidak berhasil disiapkan untuk revisi." }
+    }
+  }
+
+  const { error: storageError } = await supabase.storage
+    .from("documents")
+    .remove([document.storage_path])
+  if (storageError) {
+    return { success: false, error: "Gagal menghapus berkas dari penyimpanan." }
+  }
 
   // Remove from DB
   const { error } = await supabase
     .from("documents")
     .delete()
     .eq("id", documentId)
+    .eq("application_id", document.application_id)
 
   if (error) {
     return { success: false, error: "Gagal menghapus berkas: " + error.message }

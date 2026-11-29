@@ -1,9 +1,11 @@
 import { CompareAlternative, CompareCriterion, SAWResult } from "./types"
+import { compareByElectreTieBreak, ComparisonTieBreakRule } from "./tiebreak"
 
 export function calculateSAW(
   criteria: CompareCriterion[],
   alternatives: CompareAlternative[],
-  quota: number
+  quota: number,
+  tieBreakOrder?: ComparisonTieBreakRule[]
 ): SAWResult[] {
   if (alternatives.length === 0 || criteria.length === 0) {
     return []
@@ -53,7 +55,15 @@ export function calculateSAW(
   })
 
   // 4. Sort descending
-  scored.sort((a, b) => b.score - a.score)
+  const alternativesById = new Map(alternatives.map((alternative) => [alternative.id, alternative]))
+  scored.sort((a, b) =>
+    b.score - a.score ||
+    compareByElectreTieBreak(
+      alternativesById.get(a.id)!,
+      alternativesById.get(b.id)!,
+      tieBreakOrder
+    )
+  )
 
   // 5. Assign rankings and passed status
   return scored.map((item, index) => ({

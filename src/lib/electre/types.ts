@@ -10,7 +10,7 @@ export interface ElectreCriterion {
 export interface ElectreAlternative {
   id: string;
   name: string;
-  // Criteria scores mapped by criterion id
+  // Standardized measurements retain raw-value direction; criterion.type determines preference.
   scores: Record<string, number>;
   // Additional data for tie breaking
   metadata?: {

@@ -1,5 +1,4 @@
 import * as React from "react"
-import { connection } from "next/server"
 import { Skeleton } from "@/components/ui/skeleton"
 import { createClient } from "@/lib/supabase/server"
 import { StudentHeader } from "@/components/student-header"
@@ -21,7 +20,6 @@ async function StudentLayoutContent({
 }: {
   children: React.ReactNode
 }) {
-  await connection()
   const supabase = await createClient()
   const {
     data: { user },

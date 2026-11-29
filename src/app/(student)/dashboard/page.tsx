@@ -27,6 +27,19 @@ export default async function StudentDashboardPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser()
+  const { data: profile } = user
+    ? await supabase
+        .from("profiles")
+        .select("nim, prodi, semester")
+        .eq("id", user.id)
+        .maybeSingle()
+    : { data: null }
+  const isProfileComplete =
+    !!profile?.nim?.trim() &&
+    !!profile.prodi?.trim() &&
+    typeof profile.semester === "number" &&
+    profile.semester >= 1 &&
+    profile.semester <= 14
 
   // Show currently open scholarships in the rotating hero and retain the
   // latest active period for the student's application status panel.
@@ -39,13 +52,13 @@ export default async function StudentDashboardPage() {
       .limit(1),
     supabase
       .from("scholarship_periods")
-      .select("id, nama, deskripsi, tgl_tutup, kuota")
+      .select("id, nama, status, deskripsi, tgl_tutup, kuota")
       .eq("status", "open")
       .order("tgl_tutup", { ascending: true }),
   ])
 
-  const activePeriod = activePeriods?.[0] || null
   const openScholarships = openScholarshipRows || []
+  const activePeriod = openScholarships[0] || activePeriods?.[0] || null
 
   // Get user's application for active period (if any) — parallel with past applications
   const [appResult, pastResult] = await Promise.all([
@@ -67,6 +80,15 @@ export default async function StudentDashboardPage() {
   ])
 
   const activeApplication = appResult.data
+  const { data: rejectedDocuments } = activeApplication
+    ? await supabase
+        .from("documents")
+        .select("id")
+        .eq("application_id", activeApplication.id)
+        .eq("status_verifikasi", "rejected")
+    : { data: [] }
+  const needsRevision =
+    activeApplication?.status === "rejected" || (rejectedDocuments?.length || 0) > 0
 
   type PastApp = {
     id: string
@@ -82,33 +104,30 @@ export default async function StudentDashboardPage() {
       label: "Isi Formulir",
       sublabel: "Data diri & berkas",
       icon: FileText,
-      color: "text-blue-500",
     },
     {
       key: "submitted",
       label: "Kirim Berkas",
       sublabel: "Submit pendaftaran",
       icon: Clock,
-      color: "text-[#D9A441]",
     },
     {
       key: "verified",
       label: "Verifikasi",
       sublabel: "Peninjauan admin",
       icon: UserCheck,
-      color: "text-[#2456A6]",
     },
     {
       key: "result",
       label: "Pengumuman",
       sublabel: "Hasil seleksi",
       icon: Trophy,
-      color: "text-emerald-500",
     },
   ]
 
   const getActiveStepIndex = (status?: string) => {
     if (!status || status === "draft") return 0
+    if (needsRevision) return 2
     if (status === "submitted") return 1
     if (status === "verified" || status === "rejected") return 2
     if (status === "passed" || status === "not_passed") return 3
@@ -119,10 +138,10 @@ export default async function StudentDashboardPage() {
 
   const getStatusMessage = (status?: string) => {
     if (!status) return "Anda belum melengkapi formulir pendaftaran untuk periode ini."
+    if (needsRevision) return "Berkas Anda memerlukan perbaikan. Buka catatan panitia dan kirim ulang."
     if (status === "draft") return "Formulir Anda tersimpan sebagai draf. Lengkapi berkas dan kirimkan."
     if (status === "submitted") return "Berkas berhasil dikirim dan sedang dalam antrean verifikasi panitia."
     if (status === "verified") return "Berkas Anda telah diverifikasi dan siap masuk ke proses kalkulasi ELECTRE."
-    if (status === "rejected") return "Berkas Anda memerlukan perbaikan. Silakan cek catatan admin."
     return "Proses seleksi telah selesai dihitung."
   }
 
@@ -131,6 +150,20 @@ export default async function StudentDashboardPage() {
       <div className="relative left-1/2 -mt-6 w-screen -translate-x-1/2 sm:-mt-8">
         <StudentScholarshipHero scholarships={openScholarships} />
       </div>
+
+      {!isProfileComplete && (
+        <div role="status" className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold">Lengkapi profil sebelum mengirim pengajuan</p>
+            <p className="mt-1 text-xs">
+              NIM, program studi, dan semester wajib diisi agar dokumen seleksi dan ekspor hasil tidak memuat data kosong.
+            </p>
+          </div>
+          <Link href="/profile">
+            <Button variant="outline" size="sm">Lengkapi Profil</Button>
+          </Link>
+        </div>
+      )}
 
       {/* Active Period Card */}
       {activePeriod ? (
@@ -261,7 +294,14 @@ export default async function StudentDashboardPage() {
                       <ArrowRight className="size-4" />
                     </Button>
                   </Link>
-                ) : activeApplication.status === "draft" ? (
+                ) : needsRevision && ["open", "verification"].includes(activePeriod.status) ? (
+                  <Link href={`/apply/${activePeriod.id}`}>
+                    <Button className="w-full sm:w-auto gap-2 font-semibold">
+                      Perbaiki Pengajuan
+                      <ArrowRight className="size-4" />
+                    </Button>
+                  </Link>
+                ) : activeApplication.status === "draft" && activePeriod.status === "open" ? (
                   <Link href={`/apply/${activePeriod.id}`}>
                     <Button className="w-full sm:w-auto gap-2 font-semibold">
                       Lanjutkan Formulir
@@ -309,22 +349,22 @@ export default async function StudentDashboardPage() {
             </p>
           </div>
           {pastApplications.length > 0 && (
-            <span className="rounded-full border border-[#DCE5F1] bg-[#EAF2FF] px-3 py-1 text-xs font-semibold text-[#173B70]">
+            <span className="rounded-full border border-border bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
               {pastApplications.length} pengajuan
             </span>
           )}
         </div>
         {pastApplications.length > 0 ? (
-          <Card className="overflow-hidden rounded-2xl border-[#DCE5F1] bg-white">
-            <div className="divide-y divide-[#DCE5F1]">
+          <Card className="overflow-hidden rounded-2xl border-border bg-card">
+            <div className="divide-y divide-border">
               {pastApplications.map((app) => (
                 <Link
                   key={app.id}
                   href={`/applications/${app.id}`}
-                  className="flex cursor-pointer flex-col gap-3 px-5 py-5 transition-colors duration-200 hover:bg-[#EAF2FF]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2456A6] sm:flex-row sm:items-center sm:justify-between sm:px-6"
+                  className="flex cursor-pointer flex-col gap-3 px-5 py-5 transition-colors duration-200 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between sm:px-6"
                 >
                   <div className="space-y-1">
-                    <p className="text-base font-semibold text-[#263449]">
+                    <p className="text-base font-semibold text-foreground">
                       {app.scholarship_periods?.nama || "Periode Beasiswa"}
                     </p>
                     <p className="text-sm text-muted-foreground">
@@ -338,19 +378,19 @@ export default async function StudentDashboardPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <StatusBadge status={app.status} size="sm" />
-                    <ChevronRight className="size-4 text-[#8492A6]" />
+                    <ChevronRight className="size-4 text-muted-foreground" />
                   </div>
                 </Link>
               ))}
             </div>
           </Card>
         ) : (
-          <Card className="border-dashed border-[#DCE5F1] bg-white">
+          <Card className="border-dashed border-border bg-card">
             <CardContent className="py-9 text-center">
-              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#2456A6]">
+              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <FileText className="size-5" />
               </div>
-              <p className="text-sm font-semibold text-[#263449]">
+              <p className="text-sm font-semibold text-foreground">
                 Belum ada riwayat pendaftaran
               </p>
               <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">

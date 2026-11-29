@@ -1,15 +1,25 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { Skeleton } from "@/components/ui/skeleton"
 import { ResultsDashboard, CalculationRunMeta } from "./results-dashboard"
 import { CandidateDetailData, CriterionInfo } from "./candidate-radar-dialog"
+import { alignMatrixToIds } from "./matrix-utils"
 
 interface ResultsPageProps {
   params: Promise<{ id: string }>
   searchParams: Promise<{ runId?: string }>
 }
 
-export default async function AdminResultsPage({ params, searchParams }: ResultsPageProps) {
+export default function AdminResultsPage({ params, searchParams }: ResultsPageProps) {
+  return (
+    <React.Suspense fallback={<ResultsPageSkeleton />}>
+      <AdminResultsContent params={params} searchParams={searchParams} />
+    </React.Suspense>
+  )
+}
+
+async function AdminResultsContent({ params, searchParams }: ResultsPageProps) {
   const { id: periodId } = await params
   const { runId: requestedRunId } = await searchParams
 
@@ -88,11 +98,25 @@ export default async function AdminResultsPage({ params, searchParams }: Results
     bobot: number
   }>) || []
 
+  const snapshotSkala = (targetRun.snapshot_skala as Array<{
+    criteria_id: string
+    skor: number
+  }>) || []
+
+  const maxScaleByCriterion = new Map<string, number>()
+  for (const scale of snapshotSkala) {
+    const skor = Number(scale.skor)
+    if (!Number.isFinite(skor) || skor <= 0) continue
+    const prev = maxScaleByCriterion.get(scale.criteria_id) ?? 0
+    if (skor > prev) maxScaleByCriterion.set(scale.criteria_id, skor)
+  }
+
   const criteria: CriterionInfo[] = snapshotKriteria.map((c) => ({
     id: c.id,
     name: c.nama,
     type: c.tipe,
     weight: c.bobot,
+    maxScore: maxScaleByCriterion.get(c.id),
   }))
 
   const snapshotThreshold = (targetRun.snapshot_threshold as {
@@ -103,15 +127,19 @@ export default async function AdminResultsPage({ params, searchParams }: Results
   }) || {}
 
   const hasilMatriks = (targetRun.hasil_matriks as {
-    decisionMatrix?: number[][]
-    normalizedMatrix?: number[][]
-    weightedMatrix?: number[][]
-    concordanceMatrix?: number[][]
-    discordanceMatrix?: number[][]
-    aggregateDominanceMatrix?: number[][]
+    concordanceMatrix?: unknown
+    discordanceMatrix?: unknown
+    aggregateDominanceMatrix?: unknown
     cutoffNetScore?: number
     totalPassed?: number
   }) || {}
+  const snapshotInput = (targetRun.snapshot_input as Array<{
+    id: string
+    name: string
+    scores: Record<string, number>
+    metadata?: { ipk?: number; penghasilan?: number; submittedAt?: string }
+  }>) || []
+  const snapshotInputIds = snapshotInput.map((input) => input.id)
 
   // 5. Fetch applicants data and results
   // Fetch calculation_results if available
@@ -122,7 +150,6 @@ export default async function AdminResultsPage({ params, searchParams }: Results
     .order("ranking", { ascending: true })
 
   let rankings: CandidateDetailData[] = []
-  const alternativeIndexMap: Record<string, number> = {}
 
   if (rawResults && rawResults.length > 0) {
     const appIds = rawResults.map((r) => r.application_id)
@@ -150,7 +177,6 @@ export default async function AdminResultsPage({ params, searchParams }: Results
       .in("application_id", appIds)
 
     rankings = rawResults.map((res, idx) => {
-      alternativeIndexMap[res.application_id] = idx
       const userId = appUserMap.get(res.application_id) || ""
       const profile = profileMap.get(userId)
       const thisVals = (appValues || []).filter((v) => v.application_id === res.application_id)
@@ -183,16 +209,7 @@ export default async function AdminResultsPage({ params, searchParams }: Results
     })
   } else {
     // If simulation run without calculation_results rows, fallback to snapshot_input
-    const snapshotInput = (targetRun.snapshot_input as Array<{
-      id: string
-      name: string
-      scores: Record<string, number>
-      metadata?: { ipk?: number; penghasilan?: number; submittedAt?: string }
-    }>) || []
-
-    // Calculate rankings on the fly or from matrices if needed
     rankings = snapshotInput.map((input, idx) => {
-      alternativeIndexMap[input.id] = idx
       return {
         id: input.id,
         userId: "",
@@ -210,6 +227,26 @@ export default async function AdminResultsPage({ params, searchParams }: Results
       }
     })
   }
+
+  const rankingIds = rankings.map((ranking) => ranking.id)
+  const alternativeIndexMap = Object.fromEntries(
+    rankingIds.map((id, index) => [id, index])
+  )
+  const concordanceMatrix = alignMatrixToIds(
+    hasilMatriks.concordanceMatrix,
+    rankingIds,
+    snapshotInputIds
+  )
+  const discordanceMatrix = alignMatrixToIds(
+    hasilMatriks.discordanceMatrix,
+    rankingIds,
+    snapshotInputIds
+  )
+  const aggregateDominanceMatrix = alignMatrixToIds(
+    hasilMatriks.aggregateDominanceMatrix,
+    rankingIds,
+    snapshotInputIds
+  )
 
   // Calculate average criteria scores across all candidates
   const averageCriteriaScores: Record<string, number> = {}
@@ -241,9 +278,9 @@ export default async function AdminResultsPage({ params, searchParams }: Results
     criteria,
     rankings,
     averageCriteriaScores,
-    concordanceMatrix: hasilMatriks.concordanceMatrix,
-    discordanceMatrix: hasilMatriks.discordanceMatrix,
-    aggregateDominanceMatrix: hasilMatriks.aggregateDominanceMatrix,
+    concordanceMatrix,
+    discordanceMatrix,
+    aggregateDominanceMatrix,
     alternativeIndexMap,
   }
 
@@ -254,5 +291,33 @@ export default async function AdminResultsPage({ params, searchParams }: Results
       selectedRunId={targetRunId}
       runData={runData}
     />
+  )
+}
+
+function ResultsPageSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-4 w-44" />
+        </div>
+        <Skeleton className="h-10 w-48" />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {Array.from({ length: 3 }, (_, index) => (
+          <div key={index} className="space-y-3 rounded-xl border bg-card p-5">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-8 w-20" />
+          </div>
+        ))}
+      </div>
+      <div className="space-y-4 rounded-xl border bg-card p-5">
+        <Skeleton className="h-6 w-48" />
+        {Array.from({ length: 5 }, (_, index) => (
+          <Skeleton key={index} className="h-12 w-full" />
+        ))}
+      </div>
+    </div>
   )
 }

@@ -17,14 +17,20 @@ export async function updateProfile(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
 
-  const nama = (formData.get("nama") as string | null)?.trim() || ""
-  const nim = (formData.get("nim") as string | null)?.trim() || null
-  const prodi = (formData.get("prodi") as string | null)?.trim() || null
-  const semesterRaw = (formData.get("semester") as string | null)?.trim() || ""
+  const getText = (key: string) => {
+    const value = formData.get(key)
+    return typeof value === "string" ? value.trim() : ""
+  }
+  const nama = getText("nama")
+  const nim = getText("nim") || null
+  const prodi = getText("prodi") || null
+  const semesterRaw = getText("semester")
   const semester = semesterRaw ? Number(semesterRaw) : null
 
   if (!nama) return { status: "error", message: "Nama lengkap wajib diisi." }
-  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 14)) {
+  if (!nim) return { status: "error", message: "NIM wajib diisi." }
+  if (!prodi) return { status: "error", message: "Program studi wajib diisi." }
+  if (semester === null || !Number.isInteger(semester) || semester < 1 || semester > 14) {
     return { status: "error", message: "Semester harus berupa angka 1 sampai 14." }
   }
 
@@ -50,5 +56,9 @@ export async function updateProfile(
 
   revalidatePath("/profile")
   revalidatePath("/dashboard")
+  revalidatePath("/applications")
+  revalidatePath("/applications/[applicationId]", "page")
+  revalidatePath("/apply")
+  revalidatePath("/apply/[periodId]", "page")
   return { status: "success", message: "Perubahan tersimpan." }
 }

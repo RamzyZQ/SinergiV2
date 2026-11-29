@@ -1,13 +1,23 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { SensitivityDashboard } from "./sensitivity-dashboard"
 
 interface AnalysisPageProps {
   params: Promise<{ id: string }>
 }
 
-export default async function AdminAnalysisPage({ params }: AnalysisPageProps) {
+export default function AdminAnalysisPage({ params }: AnalysisPageProps) {
+  return (
+    <React.Suspense fallback={<AnalysisPageFallback />}>
+      <AdminAnalysisContent params={params} />
+    </React.Suspense>
+  )
+}
+
+async function AdminAnalysisContent({ params }: AnalysisPageProps) {
   const { id: periodId } = await params
   const supabase = await createClient()
 
@@ -61,12 +71,13 @@ export default async function AdminAnalysisPage({ params }: AnalysisPageProps) {
   }
 
   // Parse snapshot kriteria
-  const snapshotKriteria = (officialRun.snapshot_kriteria as Array<{
-    id: string
-    nama: string
-    tipe: "benefit" | "cost"
-    bobot: number
-  }>) || []
+  const snapshotKriteria =
+    (officialRun.snapshot_kriteria as Array<{
+      id: string
+      nama: string
+      tipe: "benefit" | "cost"
+      bobot: number
+    }>) || []
 
   const criteria = snapshotKriteria.map((c) => ({
     id: c.id,
@@ -85,26 +96,29 @@ export default async function AdminAnalysisPage({ params }: AnalysisPageProps) {
   const appIds = (rawResults || []).map((r) => r.application_id)
 
   // Fetch applications and profiles
-  const { data: apps } = await supabase
-    .from("applications")
-    .select("id, user_id, submitted_at")
-    .in("id", appIds)
+  const { data: apps } = appIds.length
+    ? await supabase
+        .from("applications")
+        .select("id, user_id, submitted_at")
+        .in("id", appIds)
+    : { data: [] }
 
   const userIds = (apps || []).map((a) => a.user_id)
-  const { data: profiles } = await supabase
-    .from("profiles")
-    .select("id, nama, nim, prodi")
-    .in("id", userIds)
+  const { data: profiles } = userIds.length
+    ? await supabase.from("profiles").select("id, nama, nim, prodi").in("id", userIds)
+    : { data: [] }
 
   const profileMap = new Map((profiles || []).map((p) => [p.id, p]))
   const appUserMap = new Map((apps || []).map((a) => [a.id, a.user_id]))
   const appSubmittedMap = new Map((apps || []).map((a) => [a.id, a.submitted_at]))
 
   // Fetch application values for criteria scores
-  const { data: appValues } = await supabase
-    .from("application_values")
-    .select("application_id, criteria_id, nilai_mentah, skor")
-    .in("application_id", appIds)
+  const { data: appValues } = appIds.length
+    ? await supabase
+        .from("application_values")
+        .select("application_id, criteria_id, nilai_mentah, skor")
+        .in("application_id", appIds)
+    : { data: [] }
 
   const alternatives = (rawResults || []).map((res) => {
     const userId = appUserMap.get(res.application_id) || ""
@@ -167,5 +181,50 @@ export default async function AdminAnalysisPage({ params }: AnalysisPageProps) {
       criteria={criteria}
       alternatives={alternatives}
     />
+  )
+}
+
+function AnalysisPageFallback() {
+  return (
+    <div className="space-y-6 pb-20" aria-busy="true">
+      <div className="flex flex-wrap items-center gap-2">
+        <Skeleton className="h-9 w-44 rounded-lg" />
+        <Skeleton className="h-9 w-52 rounded-lg" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5">
+          <Card className="shadow-2xs">
+            <CardHeader className="space-y-2">
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-3.5 w-64 max-w-full" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="space-y-2">
+                  <div className="flex justify-between">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-12" />
+                  </div>
+                  <Skeleton className="h-2.5 w-full rounded-full" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="lg:col-span-7">
+          <Card className="shadow-2xs">
+            <CardHeader className="space-y-2">
+              <Skeleton className="h-5 w-56" />
+              <Skeleton className="h-3.5 w-72 max-w-full" />
+            </CardHeader>
+            <CardContent>
+              <Skeleton className="h-72 w-full rounded-lg" />
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
   )
 }

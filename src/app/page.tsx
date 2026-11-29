@@ -1,6 +1,5 @@
 import * as React from "react"
 import { redirect } from "next/navigation"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 
 export default function HomePage() {
@@ -12,7 +11,6 @@ export default function HomePage() {
 }
 
 async function HomeRedirect() {
-  await connection()
   const supabase = await createClient()
 
   const {

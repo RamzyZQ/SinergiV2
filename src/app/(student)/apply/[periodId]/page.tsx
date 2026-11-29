@@ -26,7 +26,7 @@ export default async function ApplyPage({ params }: ApplyPageProps) {
   } = await supabase.auth.getUser()
 
   if (!user) {
-    redirect("/login")
+    redirect(`/login?next=/apply/${periodId}`)
   }
 
   // 1. Fetch scholarship period
@@ -164,6 +164,10 @@ export default async function ApplyPage({ params }: ApplyPageProps) {
     catatan: d.catatan,
     created_at: d.created_at,
   }))
+  const canRevise =
+    (application.status === "rejected" ||
+      initialDocuments.some((document) => document.status_verifikasi === "rejected")) &&
+    ["open", "verification"].includes(period.status)
 
   // 6. Fetch user profile
   const { data: profile } = await supabase
@@ -184,6 +188,7 @@ export default async function ApplyPage({ params }: ApplyPageProps) {
       <ApplicationWizard
         period={period}
         application={application}
+        canRevise={canRevise}
         initialProfile={initialProfile}
         criteriaList={criteriaList}
         initialValues={initialValues}

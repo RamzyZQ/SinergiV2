@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
+import { toast } from "sonner"
 import {
   Users,
   Search,
@@ -12,6 +13,8 @@ import {
   Loader2,
   Filter,
   GraduationCap,
+  AlertTriangle,
+  Lock,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -78,9 +81,11 @@ const REJECTION_TEMPLATES = [
 
 export function ApplicantsWorkspace({
   periodId,
+  periodStatus,
   applicants,
 }: ApplicantsWorkspaceProps) {
   const router = useRouter()
+  const isPeriodLocked = ["calculated", "published"].includes(periodStatus)
 
   // Selected applicant ID
   const [selectedId, setSelectedId] = React.useState<string | null>(
@@ -121,42 +126,49 @@ export function ApplicantsWorkspace({
 
   // Approve handler
   const handleApprove = async () => {
-    if (!selectedApplicant) return
+    if (!selectedApplicant || isPeriodLocked) return
     setActionLoading(true)
 
     const res = await verifyApplicantAction(
       selectedApplicant.id,
       periodId,
-      "verified"
+      "verified",
+      undefined,
+      selectedApplicant.status
     )
     setActionLoading(false)
 
     if (res.success) {
+      toast.success(res.message || "Pelamar berhasil diverifikasi.")
       router.refresh()
     } else {
-      alert(res.error || "Gagal memverifikasi pelamar.")
+      toast.error(res.error || "Gagal memverifikasi pelamar.")
+      router.refresh()
     }
   }
 
   // Reject handler
   const handleRejectConfirm = async () => {
-    if (!selectedApplicant || !rejectReason.trim()) return
+    if (!selectedApplicant || !rejectReason.trim() || isPeriodLocked) return
     setActionLoading(true)
 
     const res = await verifyApplicantAction(
       selectedApplicant.id,
       periodId,
       "rejected",
-      rejectReason.trim()
+      rejectReason.trim(),
+      selectedApplicant.status
     )
     setActionLoading(false)
 
     if (res.success) {
+      toast.success(res.message || "Pelamar ditolak dengan catatan.")
       setRejectDialogOpen(false)
       setRejectReason("")
       router.refresh()
     } else {
-      alert(res.error || "Gagal menolak pelamar.")
+      toast.error(res.error || "Gagal menolak pelamar.")
+      router.refresh()
     }
   }
 
@@ -169,7 +181,7 @@ export function ApplicantsWorkspace({
     if (res.success && res.data?.signedUrl) {
       window.open(res.data.signedUrl, "_blank", "noopener,noreferrer")
     } else {
-      alert(res.error || "Gagal membuka berkas.")
+      toast.error(res.error || "Gagal membuka berkas.")
     }
   }
 
@@ -257,7 +269,7 @@ export function ApplicantsWorkspace({
                   <button
                     key={app.id}
                     onClick={() => setSelectedId(app.id)}
-                    className={`w-full text-left p-3.5 transition-colors flex flex-col gap-1.5 focus:outline-none ${
+                    className={`w-full text-left p-3.5 transition-colors flex flex-col gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
                       isSelected
                         ? "bg-primary/10 border-l-4 border-l-primary"
                         : "hover:bg-muted/30"
@@ -324,7 +336,7 @@ export function ApplicantsWorkspace({
                     size="sm"
                     variant="outline"
                     onClick={() => setRejectDialogOpen(true)}
-                    disabled={actionLoading}
+                    disabled={actionLoading || isPeriodLocked}
                     className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 text-xs gap-1.5"
                   >
                     <XCircle className="size-3.5" />
@@ -333,7 +345,7 @@ export function ApplicantsWorkspace({
                   <Button
                     size="sm"
                     onClick={handleApprove}
-                    disabled={actionLoading}
+                    disabled={actionLoading || isPeriodLocked}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5"
                   >
                     {actionLoading ? (
@@ -348,6 +360,15 @@ export function ApplicantsWorkspace({
 
               {/* Scrollable details */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+                {isPeriodLocked && (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                    <Lock className="size-4 shrink-0 text-amber-600" />
+                    <span>
+                      Aksi verifikasi dan penolakan dikunci karena periode sudah memasuki tahap{" "}
+                      <strong className="uppercase">{periodStatus}</strong>.
+                    </span>
+                  </div>
+                )}
                 {/* Admin notes if rejected */}
                 {selectedApplicant.catatan_admin && (
                   <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
@@ -402,9 +423,11 @@ export function ApplicantsWorkspace({
                               </span>
                             </div>
                             <div className="col-span-3 text-right font-mono">
-                              {isIncome && v.nilai_mentah
-                                ? `Rp ${Number(v.nilai_mentah).toLocaleString("id-ID")}`
-                                : v.nilai_mentah ?? "-"}
+                              {v.nilai_mentah !== null && v.nilai_mentah !== undefined
+                                ? isIncome
+                                  ? `Rp ${Number(v.nilai_mentah).toLocaleString("id-ID")}`
+                                  : v.nilai_mentah
+                                : "-"}
                             </div>
                             <div className="col-span-2 text-right">
                               <span className="font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">
@@ -424,6 +447,26 @@ export function ApplicantsWorkspace({
                     <Eye className="size-4 text-primary" />
                     Berkas Dokumen Pendukung ({selectedApplicant.documents.length})
                   </h4>
+
+                  {(!selectedApplicant.documents ||
+                    selectedApplicant.documents.length === 0) ? (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                      <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+                      <span>
+                        Pelamar belum mengunggah berkas dokumen apa pun. Pastikan kelengkapan berkas sebelum menyetujui.
+                      </span>
+                    </div>
+                  ) : selectedApplicant.documents.some(
+                      (d) => d.status_verifikasi !== "approved"
+                    ) ? (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                      <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+                      <span>
+                        Masih terdapat berkas berstatus{" "}
+                        <strong>Menunggu / Ditolak</strong>. Periksa setiap dokumen sebelum melakukan verifikasi final.
+                      </span>
+                    </div>
+                  ) : null}
 
                   <div className="space-y-2">
                     {selectedApplicant.documents && selectedApplicant.documents.length > 0 ? (

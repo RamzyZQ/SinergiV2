@@ -8,7 +8,12 @@ export interface CompareCriterion {
 export interface CompareAlternative {
   id: string
   name: string
-  scores: Record<string, number> // criteria_id -> score (e.g. 1 - 5)
+  scores: Record<string, number> // Standardized measurements retain raw-value direction; type determines preference.
+  metadata?: {
+    ipk?: number
+    penghasilan?: number
+    submittedAt?: string
+  }
 }
 
 export interface SAWResult {

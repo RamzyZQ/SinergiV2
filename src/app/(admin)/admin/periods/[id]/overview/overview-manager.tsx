@@ -125,9 +125,12 @@ export function OverviewManager({ period, stats }: OverviewManagerProps) {
     })
   } else if (period.status === "closed") {
     checklistItems.push({
-      label: "Terdapat pelamar berstatus 'Diajukan' untuk diproses verifikasi",
-      passed: stats.submittedApplicants > 0,
-      tip: `Pelamar siap diverifikasi: ${stats.submittedApplicants} orang`,
+      label: "Terdapat pelamar yang diajukan atau sudah selesai diverifikasi",
+      passed:
+        stats.submittedApplicants > 0 ||
+        stats.verifiedApplicants > 0 ||
+        stats.rejectedApplicants > 0,
+      tip: `${stats.submittedApplicants} menunggu, ${stats.verifiedApplicants} terverifikasi, ${stats.rejectedApplicants} ditolak`,
     })
   } else if (period.status === "verification") {
     checklistItems.push({

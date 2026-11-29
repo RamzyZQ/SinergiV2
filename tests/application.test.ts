@@ -12,14 +12,14 @@ describe('Application Wizard & Scale Mapping Logic', () => {
       label: 'Sangat Rendah (< Rp 1.500.000)',
       nilai_min: 0,
       nilai_max: 1500000,
-      skor: 5,
+      skor: 1,
     },
     {
       id: 'scale-2',
       label: 'Rendah (Rp 1.500.001 - Rp 3.000.000)',
       nilai_min: 1500001,
       nilai_max: 3000000,
-      skor: 4,
+      skor: 2,
     },
     {
       id: 'scale-3',
@@ -33,28 +33,28 @@ describe('Application Wizard & Scale Mapping Logic', () => {
       label: 'Tinggi (> Rp 5.000.000)',
       nilai_min: 5000001,
       nilai_max: 10000000,
-      skor: 1,
+      skor: 5,
     },
   ];
 
   it('correctly maps raw values into matching scale scores', () => {
     // Exactly inside range 1
-    expect(findScoreFromScale(sampleScales, 1000000)).toBe(5);
+    expect(findScoreFromScale(sampleScales, 1000000)).toBe(1);
     // Boundary of range 1
-    expect(findScoreFromScale(sampleScales, 1500000)).toBe(5);
+    expect(findScoreFromScale(sampleScales, 1500000)).toBe(1);
     // Inside range 2
-    expect(findScoreFromScale(sampleScales, 2500000)).toBe(4);
+    expect(findScoreFromScale(sampleScales, 2500000)).toBe(2);
     // Inside range 3
     expect(findScoreFromScale(sampleScales, 4000000)).toBe(3);
     // Inside range 4
-    expect(findScoreFromScale(sampleScales, 7500000)).toBe(1);
+    expect(findScoreFromScale(sampleScales, 7500000)).toBe(5);
   });
 
   it('handles edge cases below minimum or above maximum cleanly', () => {
     // Value below min
-    expect(findScoreFromScale(sampleScales, -100)).toBe(5);
+    expect(findScoreFromScale(sampleScales, -100)).toBe(1);
     // Value above max
-    expect(findScoreFromScale(sampleScales, 20000000)).toBe(1);
+    expect(findScoreFromScale(sampleScales, 20000000)).toBe(5);
   });
 
   it('returns raw value when no scales are configured', () => {

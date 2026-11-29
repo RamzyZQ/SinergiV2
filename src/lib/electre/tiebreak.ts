@@ -36,8 +36,11 @@ export function rankAndBreakTies(
       didominasi: dc.didominasi,
       netScore: dc.netScore,
       tieBreakDetails: {
-        ipk: typeof meta.ipk === 'number' ? meta.ipk : undefined,
-        penghasilan: typeof meta.penghasilan === 'number' ? meta.penghasilan : undefined,
+        ipk: typeof meta.ipk === 'number' && Number.isFinite(meta.ipk) ? meta.ipk : undefined,
+        penghasilan:
+          typeof meta.penghasilan === 'number' && Number.isFinite(meta.penghasilan)
+            ? meta.penghasilan
+            : undefined,
         submittedAt: typeof meta.submittedAt === 'string' ? meta.submittedAt : undefined,
       },
     };
@@ -61,14 +64,20 @@ export function rankAndBreakTies(
         const incB = b.tieBreakDetails.penghasilan ?? Infinity;
         if (incA !== incB) return incA - incB; // lowest income first (need-based)
       } else if (rule === 'waktu_submit') {
-        const timeA = a.tieBreakDetails.submittedAt ? new Date(a.tieBreakDetails.submittedAt).getTime() : Infinity;
-        const timeB = b.tieBreakDetails.submittedAt ? new Date(b.tieBreakDetails.submittedAt).getTime() : Infinity;
+        const parsedA = a.tieBreakDetails.submittedAt
+          ? new Date(a.tieBreakDetails.submittedAt).getTime()
+          : Infinity;
+        const parsedB = b.tieBreakDetails.submittedAt
+          ? new Date(b.tieBreakDetails.submittedAt).getTime()
+          : Infinity;
+        const timeA = Number.isFinite(parsedA) ? parsedA : Infinity;
+        const timeB = Number.isFinite(parsedB) ? parsedB : Infinity;
         if (timeA !== timeB) return timeA - timeB; // earliest submit first
       }
     }
 
     // Fallback: alphabet
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
   });
 
   // Assign rankings and quota qualification

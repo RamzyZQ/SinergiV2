@@ -38,8 +38,18 @@ export async function updateSession(request: NextRequest) {
   const isProtectedPage =
     path.startsWith('/dashboard') ||
     path.startsWith('/profile') ||
+    path.startsWith('/applications') ||
     path.startsWith('/apply') ||
     path.startsWith('/result');
+
+  const redirectToLogin = () => {
+    const url = request.nextUrl.clone();
+    const next = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+    url.pathname = '/login';
+    url.search = '';
+    url.searchParams.set('next', next);
+    return NextResponse.redirect(url);
+  };
 
   // Fast path: Check whether any Supabase auth cookie exists.
   // If user has no auth cookie, avoid hitting the Supabase Auth API over the network.
@@ -49,9 +59,7 @@ export async function updateSession(request: NextRequest) {
 
   if (!hasAuthCookie) {
     if (isProtectedPage || isAdminPage) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/login';
-      return NextResponse.redirect(url);
+      return redirectToLogin();
     }
     // Public routes (landing, login, register, privacy) return immediately with zero network delay
     return supabaseResponse;
@@ -68,17 +76,34 @@ export async function updateSession(request: NextRequest) {
   // Redirect unauthenticated users away from protected pages
   // -----------------------------------------------------------------------
   if (!user && (isProtectedPage || isAdminPage)) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/login';
-    return NextResponse.redirect(url);
+    return redirectToLogin();
   }
 
   // -----------------------------------------------------------------------
   // Redirect authenticated users away from auth pages
   // -----------------------------------------------------------------------
   if (user && isAuthPage) {
+    const requestedNext = request.nextUrl.searchParams.get('next');
+    const safeNext =
+      requestedNext?.startsWith('/') &&
+      !requestedNext.startsWith('//') &&
+      !requestedNext.startsWith('/login') &&
+      !requestedNext.startsWith('/register');
+
+    if (safeNext && requestedNext) {
+      return NextResponse.redirect(new URL(requestedNext, request.url));
+    }
+
+    const { data: adminRole } = await supabase
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('role', 'admin')
+      .maybeSingle();
+
     const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
+    url.pathname = adminRole ? '/admin' : '/dashboard';
+    url.search = '';
     return NextResponse.redirect(url);
   }
 

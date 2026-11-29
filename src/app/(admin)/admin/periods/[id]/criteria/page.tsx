@@ -1,5 +1,4 @@
 import * as React from "react"
-import { connection } from "next/server"
 import { notFound } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -20,7 +19,6 @@ export default function PeriodCriteriaPage({ params }: CriteriaPageProps) {
 
 async function PeriodCriteriaContent({ params }: CriteriaPageProps) {
   const { id } = await params
-  await connection()
   const supabase = await createClient()
 
   // 1. Fetch period

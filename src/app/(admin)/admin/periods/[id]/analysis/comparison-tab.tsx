@@ -26,44 +26,62 @@ interface ComparisonTabProps {
     nim: string
     prodi: string
     scores: Record<string, number>
+    metadata?: {
+      ipk?: number
+      penghasilan?: number
+      submittedAt?: string
+    }
     electreRank: number
     electrePassed: boolean
     electreNetScore: number
   }>
   quota: number
+  tieBreakOrder?: string[]
 }
 
-export function ComparisonTab({ criteria, alternatives, quota }: ComparisonTabProps) {
-  // Convert criteria & alternatives for comparative calculation
-  const compareCriteria: CompareCriterion[] = criteria.map((c) => ({
-    id: c.id,
-    name: c.name,
-    type: c.type,
-    weight: c.weight,
-  }))
+export function ComparisonTab({
+  criteria,
+  alternatives,
+  quota,
+  tieBreakOrder,
+}: ComparisonTabProps) {
+  // Memoize comparative SAW, TOPSIS, and Spearman computations
+  const {
+    sawRankMap,
+    topsisRankMap,
+    corrSawElectre,
+    corrTopsisElectre,
+    corrSawTopsis,
+  } = React.useMemo(() => {
+    const compareCriteria: CompareCriterion[] = criteria.map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      weight: c.weight,
+    }))
 
-  const compareAlternatives: CompareAlternative[] = alternatives.map((a) => ({
-    id: a.id,
-    name: a.name,
-    scores: a.scores,
-  }))
+    const compareAlternatives: CompareAlternative[] = alternatives.map((a) => ({
+      id: a.id,
+      name: a.name,
+      scores: a.scores,
+      metadata: a.metadata,
+    }))
 
-  // 1. Run SAW
-  const sawResults = calculateSAW(compareCriteria, compareAlternatives, quota)
-  const sawRankMap = new Map(sawResults.map((r) => [r.id, r]))
+    const sawResults = calculateSAW(compareCriteria, compareAlternatives, quota, tieBreakOrder)
+    const topsisResults = calculateTOPSIS(compareCriteria, compareAlternatives, quota, tieBreakOrder)
 
-  // 2. Run TOPSIS
-  const topsisResults = calculateTOPSIS(compareCriteria, compareAlternatives, quota)
-  const topsisRankMap = new Map(topsisResults.map((r) => [r.id, r]))
+    const electreRanks = alternatives.map((a) => ({ id: a.id, ranking: a.electreRank }))
+    const sawRanks = sawResults.map((r) => ({ id: r.id, ranking: r.ranking }))
+    const topsisRanks = topsisResults.map((r) => ({ id: r.id, ranking: r.ranking }))
 
-  // 3. Compute Spearman Correlations
-  const electreRanks = alternatives.map((a) => ({ id: a.id, ranking: a.electreRank }))
-  const sawRanks = sawResults.map((r) => ({ id: r.id, ranking: r.ranking }))
-  const topsisRanks = topsisResults.map((r) => ({ id: r.id, ranking: r.ranking }))
-
-  const corrSawElectre = calculateSpearmanCorrelation(electreRanks, sawRanks)
-  const corrTopsisElectre = calculateSpearmanCorrelation(electreRanks, topsisRanks)
-  const corrSawTopsis = calculateSpearmanCorrelation(sawRanks, topsisRanks)
+    return {
+      sawRankMap: new Map(sawResults.map((r) => [r.id, r])),
+      topsisRankMap: new Map(topsisResults.map((r) => [r.id, r])),
+      corrSawElectre: calculateSpearmanCorrelation(electreRanks, sawRanks),
+      corrTopsisElectre: calculateSpearmanCorrelation(electreRanks, topsisRanks),
+      corrSawTopsis: calculateSpearmanCorrelation(sawRanks, topsisRanks),
+    }
+  }, [criteria, alternatives, quota, tieBreakOrder])
 
   return (
     <div className="space-y-6 pt-2">

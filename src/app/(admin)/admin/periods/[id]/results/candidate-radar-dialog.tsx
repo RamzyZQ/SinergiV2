@@ -46,6 +46,7 @@ export interface CriterionInfo {
   name: string
   type: "benefit" | "cost"
   weight: number
+  maxScore?: number
 }
 
 interface CandidateRadarDialogProps {
@@ -65,18 +66,28 @@ export function CandidateRadarDialog({
 }: CandidateRadarDialogProps) {
   if (!candidate) return null
 
+  const getCriterionMaxScale = (c: CriterionInfo, studentScore: number, avgScore: number) => {
+    if (typeof c.maxScore === "number" && c.maxScore > 0) {
+      return c.maxScore
+    }
+    return Math.max(studentScore, avgScore, 5)
+  }
+
   // Format radar data
   const radarData = criteria.map((c) => {
     const studentScore = candidate.scores[c.id] ?? 0
     const avgScore = Number((averageScores[c.id] ?? 0).toFixed(2))
+    const maxScale = getCriterionMaxScale(c, studentScore, avgScore)
     return {
       criterion: c.name.length > 15 ? c.name.slice(0, 15) + "..." : c.name,
       fullCriterionName: c.name,
       "Skor Kandidat": studentScore,
       "Rata-rata": avgScore,
-      fullMark: 5,
+      fullMark: maxScale,
     }
   })
+
+  const overallMaxScale = Math.max(...radarData.map((d) => d.fullMark), 1)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -159,7 +170,7 @@ export function CandidateRadarDialog({
                 <RadarChart data={radarData}>
                   <PolarGrid strokeOpacity={0.25} />
                   <PolarAngleAxis dataKey="criterion" tick={{ fontSize: 11 }} />
-                  <PolarRadiusAxis angle={30} domain={[0, 5]} tick={{ fontSize: 9 }} />
+                  <PolarRadiusAxis angle={30} domain={[0, overallMaxScale]} tick={{ fontSize: 9 }} />
                   <Radar
                     name="Skor Kandidat"
                     dataKey="Skor Kandidat"
@@ -188,13 +199,13 @@ export function CandidateRadarDialog({
                             <p className="flex justify-between gap-4">
                               <span className="text-emerald-600 font-medium">Skor Kandidat:</span>
                               <span className="font-bold text-foreground">
-                                {data["Skor Kandidat"]} / 5
+                                {data["Skor Kandidat"]} / {data.fullMark}
                               </span>
                             </p>
                             <p className="flex justify-between gap-4">
                               <span className="text-slate-500 font-medium">Rata-rata:</span>
                               <span className="font-bold text-foreground">
-                                {data["Rata-rata"]} / 5
+                                {data["Rata-rata"]} / {data.fullMark}
                               </span>
                             </p>
                           </div>
@@ -232,6 +243,7 @@ export function CandidateRadarDialog({
                     const avgScore = Number((averageScores[c.id] ?? 0).toFixed(2))
                     const diff = Number((studentScore - avgScore).toFixed(2))
                     const rawVal = candidate.rawValues[c.id]
+                    const critMax = getCriterionMaxScale(c, studentScore, avgScore)
 
                     return (
                       <tr key={c.id} className="hover:bg-muted/20 transition-colors">
@@ -255,7 +267,7 @@ export function CandidateRadarDialog({
                           {rawVal !== null && rawVal !== undefined ? rawVal : "-"}
                         </td>
                         <td className="py-2.5 px-3 text-center font-bold text-foreground">
-                          {studentScore} / 5
+                          {studentScore} / {critMax}
                         </td>
                         <td className="py-2.5 px-3 text-center text-muted-foreground font-mono">
                           {avgScore}

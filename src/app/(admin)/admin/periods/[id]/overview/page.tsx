@@ -1,6 +1,5 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,7 +19,6 @@ export default function PeriodOverviewPage({ params }: OverviewPageProps) {
 
 async function PeriodOverviewContent({ params }: OverviewPageProps) {
   const { id } = await params
-  await connection()
   const supabase = await createClient()
 
   // Fetch period, criteria, application statuses, and official run in parallel

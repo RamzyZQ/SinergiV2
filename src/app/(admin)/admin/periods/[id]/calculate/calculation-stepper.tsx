@@ -185,7 +185,11 @@ export function CalculationStepper({
     stepData: MatrixStep<number> | undefined,
     type: "plain" | "concordance" | "discordance" | "aggregate" = "plain"
   ) => {
-    if (!stepData || !stepData.matrix || stepData.matrix.length === 0) {
+    if (
+      !stepData ||
+      !Array.isArray(stepData.matrix) ||
+      !stepData.matrix.some((row) => Array.isArray(row) && row.length > 0)
+    ) {
       return (
         <div className="p-8 text-center text-xs text-muted-foreground italic">
           Data matriks belum tersedia. Silakan jalankan perhitungan terlebih dahulu.
@@ -212,12 +216,13 @@ export function CalculationStepper({
             </tr>
           </thead>
           <tbody className="divide-y font-mono">
-            {stepData.matrix.map((row, rIdx) => (
+            {stepData.matrix.map((_, rIdx) => (
               <tr key={rIdx} className="hover:bg-muted/10 transition-colors">
                 <td className="p-3 font-sans font-semibold text-foreground border-r bg-muted/10 whitespace-nowrap">
-                  {stepData.rowLabels[rIdx]}
+                  {stepData.rowLabels[rIdx] ?? "-"}
                 </td>
-                {row.map((val, cIdx) => {
+                {stepData.headers.map((_, cIdx) => {
+                  const val = stepData.matrix[rIdx]?.[cIdx]
                   const isDiag = rIdx === cIdx
 
                   // Heatmap coloring logic
@@ -226,10 +231,10 @@ export function CalculationStepper({
                     if (val === 1) cellBg = "bg-emerald-100 dark:bg-emerald-950/60 font-bold text-emerald-800 dark:text-emerald-300"
                     else if (isDiag) cellBg = "bg-muted/40 text-muted-foreground/40"
                   } else if (type === "concordance") {
-                    if (!isDiag && val > 0.5) cellBg = "bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 font-semibold"
+                    if (!isDiag && typeof val === "number" && val > 0.5) cellBg = "bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 font-semibold"
                     else if (isDiag) cellBg = "bg-muted/40 text-muted-foreground/40"
                   } else if (type === "discordance") {
-                    if (!isDiag && val > 0.5) cellBg = "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold"
+                    if (!isDiag && typeof val === "number" && val > 0.5) cellBg = "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold"
                     else if (isDiag) cellBg = "bg-muted/40 text-muted-foreground/40"
                   }
 
@@ -238,7 +243,7 @@ export function CalculationStepper({
                       key={cIdx}
                       className={`p-3 text-center border-r last:border-r-0 ${cellBg}`}
                     >
-                      {isDiag ? "-" : typeof val === "number" ? val.toFixed(4) : val}
+                      {isDiag ? "-" : typeof val === "number" ? val.toFixed(4) : "-"}
                     </td>
                   )
                 })}

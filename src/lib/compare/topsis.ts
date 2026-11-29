@@ -1,9 +1,11 @@
 import { CompareAlternative, CompareCriterion, TOPSISResult } from "./types"
+import { compareByElectreTieBreak, ComparisonTieBreakRule } from "./tiebreak"
 
 export function calculateTOPSIS(
   criteria: CompareCriterion[],
   alternatives: CompareAlternative[],
-  quota: number
+  quota: number,
+  tieBreakOrder?: ComparisonTieBreakRule[]
 ): TOPSISResult[] {
   if (alternatives.length === 0 || criteria.length === 0) {
     return []
@@ -84,7 +86,15 @@ export function calculateTOPSIS(
   })
 
   // 6. Sort descending by relative closeness C_i
-  scored.sort((a, b) => b.closeness - a.closeness)
+  const alternativesById = new Map(alternatives.map((alternative) => [alternative.id, alternative]))
+  scored.sort((a, b) =>
+    b.closeness - a.closeness ||
+    compareByElectreTieBreak(
+      alternativesById.get(a.id)!,
+      alternativesById.get(b.id)!,
+      tieBreakOrder
+    )
+  )
 
   // 7. Assign rankings and passed status
   return scored.map((item, index) => ({

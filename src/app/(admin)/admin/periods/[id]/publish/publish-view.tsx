@@ -1,9 +1,18 @@
 "use client"
 
 import * as React from "react"
+import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { StatusBadge } from "@/components/status-badge"
 import { toast } from "sonner"
 import {
@@ -54,8 +63,12 @@ export function PublishView({
   summary,
   notificationLogs,
 }: PublishViewProps) {
+  const router = useRouter()
   const [isPublishing, setIsPublishing] = React.useState(false)
   const [isSendingEmails, setIsSendingEmails] = React.useState(false)
+  const [confirmPublishOpen, setConfirmPublishOpen] = React.useState(false)
+  const [logStatusFilter, setLogStatusFilter] = React.useState<"all" | "failed" | "sent">("all")
+  const [visibleCount, setVisibleCount] = React.useState(10)
 
   const isAlreadyPublished = period.status === "published"
   const canPublish =
@@ -65,11 +78,30 @@ export function PublishView({
     checklist.hasAwardees &&
     !isAlreadyPublished
 
+  const filteredLogs = React.useMemo(() => {
+    if (logStatusFilter === "all") return notificationLogs
+    return notificationLogs.filter((log) => log.statusKirim === logStatusFilter)
+  }, [notificationLogs, logStatusFilter])
+
+  const displayedLogs = React.useMemo(() => {
+    return filteredLogs.slice(0, visibleCount)
+  }, [filteredLogs, visibleCount])
+
+  const failedCount = React.useMemo(
+    () => notificationLogs.filter((l) => l.statusKirim === "failed").length,
+    [notificationLogs]
+  )
+  const sentCount = React.useMemo(
+    () => notificationLogs.filter((l) => l.statusKirim === "sent").length,
+    [notificationLogs]
+  )
+
   const handlePublish = async () => {
     try {
       setIsPublishing(true)
       const res = await transitionPeriodStatusAction(period.id, "published")
       if (res.success) {
+        setConfirmPublishOpen(false)
         toast.success(res.message || "Periode berhasil dipublikasikan.")
 
         // Automatically trigger email notifications
@@ -80,6 +112,7 @@ export function PublishView({
         } else {
           toast.warning("Publikasi berhasil, namun notifikasi: " + emailRes.error)
         }
+        router.refresh()
       } else {
         toast.error("Gagal publikasi: " + res.error)
       }
@@ -97,6 +130,7 @@ export function PublishView({
       const res = await sendPublicationNotificationsAction(period.id)
       if (res.success) {
         toast.success(res.message)
+        router.refresh()
       } else {
         toast.error("Gagal mengirim email: " + res.error)
       }
@@ -227,7 +261,7 @@ export function PublishView({
                 ) : (
                   <div className="space-y-3">
                     <Button
-                      onClick={handlePublish}
+                      onClick={() => setConfirmPublishOpen(true)}
                       disabled={!canPublish || isPublishing}
                       className="w-full gap-2 font-semibold"
                     >
@@ -292,7 +326,53 @@ export function PublishView({
               </div>
             </CardHeader>
 
-            <CardContent className="pt-0">
+            <CardContent className="pt-0 space-y-3">
+              {/* Filter chips */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogStatusFilter("all")
+                    setVisibleCount(10)
+                  }}
+                  className={`px-2.5 py-1 rounded-full border transition-colors ${
+                    logStatusFilter === "all"
+                      ? "bg-primary text-primary-foreground font-semibold"
+                      : "bg-background text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  Semua ({notificationLogs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogStatusFilter("failed")
+                    setVisibleCount(10)
+                  }}
+                  className={`px-2.5 py-1 rounded-full border transition-colors ${
+                    logStatusFilter === "failed"
+                      ? "bg-rose-600 text-white font-semibold"
+                      : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+                  }`}
+                >
+                  Gagal ({failedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogStatusFilter("sent")
+                    setVisibleCount(10)
+                  }}
+                  className={`px-2.5 py-1 rounded-full border transition-colors ${
+                    logStatusFilter === "sent"
+                      ? "bg-emerald-600 text-white font-semibold"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                  }`}
+                >
+                  Terkirim ({sentCount})
+                </button>
+              </div>
+
               <div className="rounded-xl border overflow-hidden">
                 <table className="w-full text-xs">
                   <thead className="bg-muted/50 border-b">
@@ -304,14 +384,16 @@ export function PublishView({
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {notificationLogs.length === 0 ? (
+                    {filteredLogs.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="text-center py-6 text-muted-foreground text-xs">
-                          Belum ada notifikasi yang dikirimkan.
+                          {notificationLogs.length === 0
+                            ? "Belum ada notifikasi yang dikirimkan."
+                            : "Tidak ada log notifikasi yang cocok dengan filter."}
                         </td>
                       </tr>
                     ) : (
-                      notificationLogs.slice(0, 10).map((log) => (
+                      displayedLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-muted/20 transition-colors">
                           <td className="py-2 px-3 font-medium text-foreground">
                             <div>{log.recipientName}</div>
@@ -345,10 +427,78 @@ export function PublishView({
                   </tbody>
                 </table>
               </div>
+
+              {filteredLogs.length > visibleCount && (
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
+                  <span>
+                    Menampilkan {displayedLogs.length} dari {filteredLogs.length} log
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => setVisibleCount((prev) => prev + 20)}
+                    >
+                      Tampilkan lebih banyak
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => setVisibleCount(filteredLogs.length)}
+                    >
+                      Semua
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
       </div>
+
+      {/* Confirmation Dialog before Publishing & Mass Emailing */}
+      <Dialog open={confirmPublishOpen} onOpenChange={setConfirmPublishOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <div className="size-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-2">
+              <AlertTriangle className="size-5" />
+            </div>
+            <DialogTitle className="text-center">
+              Konfirmasi Publikasi Hasil Seleksi
+            </DialogTitle>
+            <DialogDescription className="text-center text-xs pt-1">
+              Tindakan ini bersifat permanen (irreversible). Status periode{" "}
+              <strong className="text-foreground">{period.nama}</strong> akan diubah menjadi{" "}
+              <strong>PUBLISHED</strong>, hasil dapat dilihat mahasiswa di portal, dan sistem akan
+              mengirim notifikasi email massal ke{" "}
+              <strong>{summary.totalApplicants}</strong> pelamar ({summary.totalPassed} lolos).
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="sm:justify-between gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPublishing}
+              onClick={() => setConfirmPublishOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isPublishing}
+              onClick={handlePublish}
+              className="gap-2 font-semibold"
+            >
+              <Send className="size-4" />
+              {isPublishing ? "Mempublikasikan..." : "Ya, Publikasikan & Kirim Email"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

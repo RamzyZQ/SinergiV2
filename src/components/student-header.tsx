@@ -62,7 +62,7 @@ export function StudentHeader({
                 href={href}
                 className={cn(
                   "px-3 py-1.5 rounded-lg transition-colors font-medium text-sm",
-                  pathname === href
+                    pathname === href || pathname.startsWith(`${href}/`)
                     ? "bg-primary/10 text-primary font-semibold"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted"
                 )}
@@ -120,10 +120,12 @@ export function StudentHeader({
                         onClick={() => setMenuOpen(false)}
                         className={cn(
                           "flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg font-medium transition-colors",
-                          pathname === href ? "bg-primary/10 text-primary" : "hover:bg-muted"
+                          pathname === href || pathname.startsWith(`${href}/`)
+                            ? "bg-primary/10 text-primary"
+                            : "hover:bg-muted"
                         )}
                       >
-                        <Icon className="size-4 text-muted-foreground" />
+                        <Icon className={cn("size-4", pathname === href || pathname.startsWith(`${href}/`) ? "text-primary" : "text-muted-foreground")} />
                         {label}
                       </Link>
                     ))}

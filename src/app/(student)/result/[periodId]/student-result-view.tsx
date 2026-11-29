@@ -261,6 +261,9 @@ export function StudentResultView({
               berhasil meraih posisi dalam kuota penerima beasiswa sebanyak <b>{period.kuota} mahasiswa</b>{" "}
               untuk <b>{period.nama}</b>.
             </p>
+            <p className="text-xs text-muted-foreground">
+              Skor akhir adalah ringkasan perbandingan antar-pengajuan, bukan nilai akademik. Posisi Anda berada di dalam kuota periode ini.
+            </p>
 
             {/* Next Steps Card */}
             <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-3">
@@ -334,6 +337,9 @@ export function StudentResultView({
               Terima kasih atas dedikasi dan partisipasi Anda dalam <b>{period.nama}</b>. Karena
               keterbatasan kuota penerima sebanyak <b>{period.kuota} mahasiswa</b>, saat ini Anda
               belum berhasil masuk ke dalam kuota terpilih.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Skor akhir merangkum perbandingan antar-pengajuan berdasarkan seluruh kriteria. Hasil ini tidak mengurangi capaian akademik Anda.
             </p>
 
             <div className="p-4 rounded-xl border bg-muted/40 space-y-2 text-xs">

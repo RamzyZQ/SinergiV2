@@ -229,14 +229,32 @@ export async function transitionPeriodStatusAction(
 
     if (pErr || !period) return { success: false, error: "Periode tidak ditemukan." }
 
+    const allowedTransitions: Record<string, string[]> = {
+      draft: ["open"],
+      open: ["closed"],
+      closed: ["verification"],
+      verification: ["calculated"],
+      calculated: ["published"],
+      published: [],
+    }
+    if (!allowedTransitions[period.status]?.includes(targetStatus)) {
+      return {
+        success: false,
+        error: `Transisi status tidak valid: ${period.status} tidak dapat dialihkan ke ${targetStatus}.`,
+      }
+    }
+
     // Validation rules for transitions
     if (targetStatus === "open") {
       // 1. Must have criteria
-      const { data: criteriaList } = await supabase
+      const { data: criteriaList, error: criteriaError } = await supabase
         .from("criteria")
-        .select("id, bobot")
+        .select("id, nama, tipe, bobot")
         .eq("period_id", periodId)
 
+      if (criteriaError) {
+        return { success: false, error: "Gagal memeriksa kriteria periode: " + criteriaError.message }
+      }
       if (!criteriaList || criteriaList.length === 0) {
         return {
           success: false,
@@ -254,14 +272,17 @@ export async function transitionPeriodStatusAction(
       }
 
       // 3. Check scales exist
-      const { data: scales } = await supabase
+      const { data: scales, error: scalesError } = await supabase
         .from("criteria_scales")
-        .select("criteria_id")
+        .select("criteria_id, nilai_min, skor")
         .in(
           "criteria_id",
           criteriaList.map((c) => c.id)
         )
 
+      if (scalesError) {
+        return { success: false, error: "Gagal memeriksa skala kriteria: " + scalesError.message }
+      }
       const criteriaWithScales = new Set(scales?.map((s) => s.criteria_id) || [])
       const missingScales = criteriaList.filter((c) => !criteriaWithScales.has(c.id))
 
@@ -271,28 +292,50 @@ export async function transitionPeriodStatusAction(
           error: "Syarat belum terpenuhi: Semua kriteria harus memiliki skala penilaian.",
         }
       }
+
+      for (const criterion of criteriaList) {
+        const orderedScales = (scales || [])
+          .filter((scale) => scale.criteria_id === criterion.id)
+          .sort((a, b) => Number(a.nilai_min) - Number(b.nilai_min))
+        if (orderedScales.some((scale, index) =>
+          index > 0 && Number(scale.skor) < Number(orderedScales[index - 1].skor)
+        )) {
+          return {
+            success: false,
+            error: `Skor skala kriteria "${criterion.nama}" harus mengikuti urutan nilai mentah dari rendah ke tinggi. Tipe cost akan membalik preferensi saat kalkulasi.`,
+          }
+        }
+      }
     } else if (targetStatus === "verification") {
-      // Check if submitted applicants exist
-      const { count } = await supabase
+      // Applicants may have been verified while the period was still open or closed.
+      // Entering verification is valid as long as at least one application is ready
+      // for/has completed verification.
+      const { count, error: submittedError } = await supabase
         .from("applications")
         .select("*", { count: "exact", head: true })
         .eq("period_id", periodId)
-        .eq("status", "submitted")
+        .in("status", ["submitted", "verified", "rejected"])
 
+      if (submittedError) {
+        return { success: false, error: "Gagal memeriksa pengajuan yang menunggu verifikasi." }
+      }
       if (!count || count === 0) {
         return {
           success: false,
-          error: "Syarat belum terpenuhi: Tidak ada pendaftar berstatus 'Diajukan' untuk diverifikasi.",
+          error: "Syarat belum terpenuhi: Tidak ada pelamar yang diajukan untuk diverifikasi.",
         }
       }
     } else if (targetStatus === "calculated") {
       // Check all submitted applications have been resolved (verified or rejected)
-      const { count: pendingCount } = await supabase
+      const { count: pendingCount, error: pendingError } = await supabase
         .from("applications")
         .select("*", { count: "exact", head: true })
         .eq("period_id", periodId)
         .eq("status", "submitted")
 
+      if (pendingError) {
+        return { success: false, error: "Gagal memeriksa status verifikasi pelamar." }
+      }
       if (pendingCount && pendingCount > 0) {
         return {
           success: false,
@@ -301,21 +344,50 @@ export async function transitionPeriodStatusAction(
       }
 
       // Check at least 1 verified applicant exists
-      const { count: verifiedCount } = await supabase
+      const { count: verifiedCount, error: verifiedError } = await supabase
         .from("applications")
         .select("*", { count: "exact", head: true })
         .eq("period_id", periodId)
         .eq("status", "verified")
 
+      if (verifiedError) {
+        return { success: false, error: "Gagal memeriksa pelamar terverifikasi." }
+      }
       if (!verifiedCount || verifiedCount === 0) {
         return {
           success: false,
           error: "Syarat belum terpenuhi: Minimal harus ada 1 pelamar terverifikasi untuk dihitung.",
         }
       }
+
+      const { data: officialRun, error: runError } = await supabase
+        .from("calculation_runs")
+        .select("id")
+        .eq("period_id", periodId)
+        .eq("tipe", "official")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (runError || !officialRun) {
+        return {
+          success: false,
+          error: "Syarat belum terpenuhi: jalankan kalkulasi resmi sebelum menandai periode selesai dihitung.",
+        }
+      }
+
+      const { count: resultCount, error: resultError } = await supabase
+        .from("calculation_results")
+        .select("id", { count: "exact", head: true })
+        .eq("run_id", officialRun.id)
+      if (resultError || !resultCount) {
+        return {
+          success: false,
+          error: "Kalkulasi resmi belum memiliki hasil yang dapat dipublikasikan.",
+        }
+      }
     } else if (targetStatus === "published") {
       // Check if official calculation run exists
-      const { data: latestRun } = await supabase
+      const { data: latestRun, error: latestRunError } = await supabase
         .from("calculation_runs")
         .select("id")
         .eq("period_id", periodId)
@@ -324,43 +396,37 @@ export async function transitionPeriodStatusAction(
         .limit(1)
         .maybeSingle()
 
-      if (!latestRun) {
+      if (latestRunError || !latestRun) {
         return {
           success: false,
           error: "Syarat belum terpenuhi: Anda harus menjalankan perhitungan resmi (official) terlebih dahulu sebelum mempublikasikan hasil.",
         }
       }
 
-      // Sync applications status based on calculation_results
-      const { data: results } = await supabase
-        .from("calculation_results")
-        .select("application_id, lolos")
-        .eq("run_id", latestRun.id)
+      // Atomically sync applications status and publish the period via hardened RPC
+      const { error: publishErr } = await supabase.rpc("publish_period", {
+        p_period_id: periodId,
+        p_run_id: latestRun.id,
+      })
 
-      if (results && results.length > 0) {
-        for (const res of results) {
-          await supabase
-            .from("applications")
-            .update({
-              status: res.lolos ? "passed" : "not_passed",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", res.application_id)
-        }
+      if (publishErr) {
+        return { success: false, error: "Gagal mempublikasikan periode: " + publishErr.message }
       }
     }
 
-    // Update status
-    const { error: updErr } = await supabase
-      .from("scholarship_periods")
-      .update({
-        status: targetStatus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", periodId)
+    if (targetStatus !== "published") {
+      // Update status for non-published transitions
+      const { error: updErr } = await supabase
+        .from("scholarship_periods")
+        .update({
+          status: targetStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", periodId)
 
-    if (updErr) {
-      return { success: false, error: "Gagal mengubah status periode: " + updErr.message }
+      if (updErr) {
+        return { success: false, error: "Gagal mengubah status periode: " + updErr.message }
+      }
     }
 
     // Manual audit log entry
@@ -375,6 +441,7 @@ export async function transitionPeriodStatusAction(
 
     revalidatePath(`/admin/periods/${periodId}`)
     revalidatePath(`/admin/periods/${periodId}/overview`)
+    revalidatePath(`/admin/periods/${periodId}/publish`)
     revalidatePath("/admin/periods")
 
     return {
@@ -991,7 +1058,8 @@ export async function verifyApplicantAction(
   applicationId: string,
   periodId: string,
   decision: "verified" | "rejected",
-  catatanAdmin?: string
+  catatanAdmin?: string,
+  expectedStatus?: string
 ): Promise<ActionResponse> {
   try {
     const { supabase, user } = await verifyAdmin()
@@ -1003,7 +1071,49 @@ export async function verifyApplicantAction(
       }
     }
 
-    const { error: updErr } = await supabase
+    const { data: period, error: periodErr } = await supabase
+      .from("scholarship_periods")
+      .select("status")
+      .eq("id", periodId)
+      .maybeSingle()
+
+    if (periodErr || !period) {
+      return { success: false, error: "Periode tidak ditemukan." }
+    }
+    if (["calculated", "published"].includes(period.status)) {
+      return {
+        success: false,
+        error: "Verifikasi pelamar terkunci karena periode sudah dihitung atau dipublikasikan.",
+      }
+    }
+
+    const { data: currentApp, error: currentAppErr } = await supabase
+      .from("applications")
+      .select("id, status")
+      .eq("id", applicationId)
+      .eq("period_id", periodId)
+      .maybeSingle()
+
+    if (currentAppErr || !currentApp) {
+      return { success: false, error: "Pengajuan pelamar tidak ditemukan pada periode ini." }
+    }
+
+    if (!["submitted", "verified", "rejected"].includes(currentApp.status)) {
+      return {
+        success: false,
+        error: `Pengajuan berstatus '${currentApp.status}' tidak dapat diverifikasi.`,
+      }
+    }
+
+    if (expectedStatus && expectedStatus !== currentApp.status) {
+      return {
+        success: false,
+        error: "Status pelamar telah diperbarui oleh admin lain. Muat ulang halaman sebelum melanjutkan.",
+      }
+    }
+
+    const lockStatus = (expectedStatus || currentApp.status) as "submitted" | "verified" | "rejected"
+    const { data: updatedApp, error: updErr } = await supabase
       .from("applications")
       .update({
         status: decision,
@@ -1011,8 +1121,18 @@ export async function verifyApplicantAction(
         updated_at: new Date().toISOString(),
       })
       .eq("id", applicationId)
+      .eq("period_id", periodId)
+      .eq("status", lockStatus)
+      .select("id")
+      .maybeSingle()
 
     if (updErr) return { success: false, error: "Gagal memperbarui status pelamar: " + updErr.message }
+    if (!updatedApp) {
+      return {
+        success: false,
+        error: "Terjadi konflik pembaruan oleh admin lain. Muat ulang halaman sebelum mencoba lagi.",
+      }
+    }
 
     // If verified, mark all documents as approved
     if (decision === "verified") {
@@ -1064,6 +1184,33 @@ export async function verifyDocumentAction(
 ): Promise<ActionResponse> {
   try {
     const { supabase, user } = await verifyAdmin()
+
+    const { data: period, error: periodErr } = await supabase
+      .from("scholarship_periods")
+      .select("status")
+      .eq("id", periodId)
+      .maybeSingle()
+
+    if (periodErr || !period) {
+      return { success: false, error: "Periode tidak ditemukan." }
+    }
+    if (["calculated", "published"].includes(period.status)) {
+      return {
+        success: false,
+        error: "Verifikasi dokumen terkunci karena periode sudah dihitung atau dipublikasikan.",
+      }
+    }
+
+    const { data: scopedDocument, error: docLookupErr } = await supabase
+      .from("documents")
+      .select("id, applications!inner(period_id)")
+      .eq("id", documentId)
+      .eq("applications.period_id", periodId)
+      .maybeSingle()
+
+    if (docLookupErr || !scopedDocument) {
+      return { success: false, error: "Dokumen tidak ditemukan pada periode ini." }
+    }
 
     const { error } = await supabase
       .from("documents")
@@ -1177,9 +1324,16 @@ export async function importTestApplicantsAction(
       return { success: false, error: "Berkas tidak memiliki lembar kerja." }
     }
 
+    const MAX_IMPORT_ROWS = 500
     const rows: unknown[][] = []
     let unsupportedCell: string | null = null
+    let rowLimitExceeded = false
     worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      if (rowLimitExceeded || unsupportedCell) return
+      if (rows.length >= MAX_IMPORT_ROWS + 1) {
+        rowLimitExceeded = true
+        return
+      }
       const values = Array.from({ length: worksheet.columnCount }, (_, index) => {
         const value = row.getCell(index + 1).value
         if (value === null || value === undefined) return ""
@@ -1189,6 +1343,12 @@ export async function importTestApplicantsAction(
       })
       rows.push(values)
     })
+    if (rowLimitExceeded) {
+      return {
+        success: false,
+        error: `Maksimal ${MAX_IMPORT_ROWS} mahasiswa dapat diimpor dalam satu berkas.`,
+      }
+    }
     if (unsupportedCell) {
       return { success: false, error: unsupportedCell }
     }
@@ -1406,7 +1566,8 @@ export async function importTestApplicantsAction(
 // ---------------------------------------------------------------------------
 export async function runElectreCalculationAction(
   periodId: string,
-  type: "official" | "simulation" = "official"
+  type: "official" | "simulation" = "official",
+  simulationWeights?: Record<string, number>
 ): Promise<ActionResponse<{ runId: string; result: ElectreResult }>> {
   try {
     const { supabase, user } = await verifyAdmin()
@@ -1439,6 +1600,30 @@ export async function runElectreCalculationAction(
       return { success: false, error: "Tidak ada kriteria penilaian untuk periode ini." }
     }
 
+    let effectiveWeights: Record<string, number> | null = null
+    if (type === "simulation" && simulationWeights) {
+      let simTotal = 0
+      const parsed: Record<string, number> = {}
+      for (const c of rawCriteria) {
+        const w = simulationWeights[c.id]
+        if (typeof w !== "number" || !Number.isFinite(w) || w < 0 || w > 100) {
+          return {
+            success: false,
+            error: `Bobot simulasi untuk kriteria "${c.nama}" tidak valid (harus 0–100%).`,
+          }
+        }
+        parsed[c.id] = w
+        simTotal += w
+      }
+      if (Math.abs(simTotal - 100) > 0.05) {
+        return {
+          success: false,
+          error: `Total bobot simulasi harus tepat 100% (saat ini ${simTotal.toFixed(1)}%). Silakan normalisasi bobot terlebih dahulu.`,
+        }
+      }
+      effectiveWeights = parsed
+    }
+
     const { data: rawScales } = await supabase
       .from("criteria_scales")
       .select("id, criteria_id, label, nilai_min, nilai_max, skor")
@@ -1447,12 +1632,17 @@ export async function runElectreCalculationAction(
         rawCriteria.map((c) => c.id)
       )
 
-    // 3. Fetch verified applications
+    // 3. Fetch evaluated applications (allow already-published candidates during simulation)
+    const eligibleStatuses =
+      type === "simulation" && period.status === "published"
+        ? (["verified", "passed", "not_passed"] as const)
+        : (["verified"] as const)
+
     const { data: verifiedApps } = await supabase
       .from("applications")
       .select("id, user_id, submitted_at")
       .eq("period_id", periodId)
-      .eq("status", "verified")
+      .in("status", [...eligibleStatuses])
 
     if (!verifiedApps || verifiedApps.length === 0) {
       return {
@@ -1478,12 +1668,12 @@ export async function runElectreCalculationAction(
       .select("application_id, criteria_id, nilai_mentah, skor")
       .in("application_id", appIds)
 
-    // Build ElectreCriteria array
+    // Build ElectreCriteria array (use simulation weights when provided)
     const criteria: ElectreCriterion[] = rawCriteria.map((c) => ({
       id: c.id,
       name: c.nama,
       type: c.tipe as "benefit" | "cost",
-      weight: Number(c.bobot),
+      weight: effectiveWeights ? effectiveWeights[c.id] : Number(c.bobot),
     }))
 
     // Build ElectreAlternative array
@@ -1549,7 +1739,10 @@ export async function runElectreCalculationAction(
         ? passedRankings[passedRankings.length - 1].netScore
         : electreResult.rankings[0]?.netScore ?? 0
 
-    const snapshotKriteria = rawCriteria
+    const snapshotKriteria = rawCriteria.map((c) => ({
+      ...c,
+      bobot: effectiveWeights ? effectiveWeights[c.id] : Number(c.bobot),
+    }))
     const snapshotSkala = rawScales || []
     const snapshotThreshold = {
       c_mode: period.threshold_c_mode,
@@ -1745,6 +1938,18 @@ export async function sendPublicationNotificationsAction(
     const profileMap = new Map((profiles || []).map((p) => [p.id, p.nama]))
     const appUserMap = new Map((apps || []).map((a) => [a.id, a.user_id]))
 
+    // 4. Fetch existing per-period publication notifications for idempotency & smart retries
+    const { data: existingNotifications } = await supabase
+      .from("notifications")
+      .select("id, user_id, status_kirim, retry_count")
+      .eq("period_id", periodId)
+      .eq("jenis", "result_published")
+      .in("user_id", userIds)
+
+    const existingNotifMap = new Map(
+      (existingNotifications || []).map((n) => [n.user_id, n])
+    )
+
     let adminClient: ReturnType<typeof createAdminClient> | null = null
     try {
       adminClient = createAdminClient()
@@ -1753,13 +1958,20 @@ export async function sendPublicationNotificationsAction(
     }
 
     let sentCount = 0
+    let skippedCount = 0
 
     for (const res of results) {
       const recipientUserId = appUserMap.get(res.application_id)
       if (!recipientUserId) continue
 
+      const existingNotif = existingNotifMap.get(recipientUserId)
+      if (existingNotif?.status_kirim === "sent") {
+        skippedCount++
+        continue
+      }
+
       const recipientName = profileMap.get(recipientUserId) || "Mahasiswa"
-      let recipientEmail = `${recipientUserId.slice(0, 8)}@student.univ.ac.id`
+      let recipientEmail: string | null = null
 
       if (adminClient) {
         try {
@@ -1773,6 +1985,7 @@ export async function sendPublicationNotificationsAction(
       }
 
       const { subject, html, text } = buildPublicationEmailHtml({
+        periodId: period.id,
         periodName: period.nama,
         recipientName,
         passed: res.lolos,
@@ -1781,7 +1994,13 @@ export async function sendPublicationNotificationsAction(
 
       let sendStatus: "sent" | "failed" = "sent"
 
-      if (resend) {
+      if (!adminClient || !recipientEmail) {
+        console.warn(
+          "Skipping Resend delivery because recipient email or adminClient is unavailable for user:",
+          recipientUserId
+        )
+        sendStatus = "failed"
+      } else if (resend) {
         try {
           const sendResult = await resend.emails.send({
             from: "Seleksi Beasiswa <beasiswa@resend.dev>",
@@ -1800,15 +2019,27 @@ export async function sendPublicationNotificationsAction(
         }
       }
 
-      // Record in notifications table
-      await supabase.from("notifications").insert({
-        user_id: recipientUserId,
-        jenis: "result_published",
-        judul: subject,
-        pesan: text,
-        status_kirim: sendStatus,
-        dibaca: false,
-      })
+      if (existingNotif) {
+        await supabase
+          .from("notifications")
+          .update({
+            judul: subject,
+            pesan: text,
+            status_kirim: sendStatus,
+            retry_count: (existingNotif.retry_count ?? 0) + 1,
+          })
+          .eq("id", existingNotif.id)
+      } else {
+        await supabase.from("notifications").insert({
+          user_id: recipientUserId,
+          period_id: periodId,
+          jenis: "result_published",
+          judul: subject,
+          pesan: text,
+          status_kirim: sendStatus,
+          dibaca: false,
+        })
+      }
 
       if (sendStatus === "sent") {
         sentCount++
@@ -1824,6 +2055,7 @@ export async function sendPublicationNotificationsAction(
       sesudah: {
         totalRecipients: results.length,
         sentCount,
+        skippedCount,
         timestamp: new Date().toISOString(),
       },
     })
@@ -1832,7 +2064,10 @@ export async function sendPublicationNotificationsAction(
 
     return {
       success: true,
-      message: `Berhasil memproses pengiriman notifikasi ke ${sentCount} dari ${results.length} pelamar.`,
+      message:
+        skippedCount > 0
+          ? `Berhasil memproses ${sentCount} notifikasi baru (${skippedCount} pelamar sudah menerima notifikasi sebelumnya).`
+          : `Berhasil memproses pengiriman notifikasi ke ${sentCount} dari ${results.length} pelamar.`,
       data: {
         totalRecipients: results.length,
         sentCount,

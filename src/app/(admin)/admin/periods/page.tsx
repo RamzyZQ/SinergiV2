@@ -1,6 +1,5 @@
 import * as React from "react"
 import Link from "next/link"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -41,7 +40,6 @@ export default function AdminPeriodsPage() {
 }
 
 async function AdminPeriodsContent() {
-  await connection()
   const supabase = await createClient()
 
   // Concurrently fetch periods and applications to calculate applicant counts

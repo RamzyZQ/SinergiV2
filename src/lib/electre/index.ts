@@ -19,8 +19,8 @@ export * from './tiebreak';
 export function calculateElectre(input: ElectreInput): ElectreResult {
   const { criteria, alternatives, thresholds, quota, tieBreakOrder } = input;
 
-  // Handle empty alternative case
-  if (!alternatives || alternatives.length === 0) {
+  // Handle empty alternatives or empty criteria case
+  if (!alternatives || alternatives.length === 0 || !criteria || criteria.length === 0) {
     const emptyStep = { headers: [], rowLabels: [], rowIds: [], matrix: [] };
     return {
       decisionMatrix: emptyStep,

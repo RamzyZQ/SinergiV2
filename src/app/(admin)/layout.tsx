@@ -1,7 +1,6 @@
 import * as React from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { redirect } from "next/navigation"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { AdminSidebar } from "@/components/admin-sidebar"
 import { AdminHeader } from "@/components/admin-header"
@@ -30,7 +29,6 @@ async function AdminLayoutContent({
 }: {
   children: React.ReactNode
 }) {
-  await connection()
   const supabase = await createClient()
   const {
     data: { user },

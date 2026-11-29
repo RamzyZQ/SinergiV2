@@ -23,9 +23,10 @@ export async function GET(
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
-      .single()
+      .eq("role", "admin")
+      .maybeSingle()
 
-    if (!roleData || roleData.role !== "admin") {
+    if (!roleData) {
       return new NextResponse("Forbidden", { status: 403 })
     }
 
@@ -43,7 +44,7 @@ export async function GET(
     // 3. Fetch latest official run
     const { data: officialRun } = await supabase
       .from("calculation_runs")
-      .select("id, snapshot_kriteria, snapshot_threshold, hasil_matriks")
+      .select("id, snapshot_kriteria, snapshot_threshold, snapshot_input, hasil_matriks")
       .eq("period_id", periodId)
       .eq("tipe", "official")
       .order("created_at", { ascending: false })
@@ -76,33 +77,70 @@ export async function GET(
 
     const appIds = (rawResults || []).map((r) => r.application_id)
 
-    const { data: apps } = await supabase
-      .from("applications")
-      .select("id, user_id")
-      .in("id", appIds)
+    const matrixSnapshot = (officialRun.hasil_matriks as {
+      decisionMatrix?: { rowIds?: string[]; matrix?: number[][] }
+    } | null)?.decisionMatrix
+    const snapshotInput = officialRun.snapshot_input as Array<{
+      id: string
+      scores: Record<string, number>
+    }> | null
+    const snapshotScores = new Map<string, Record<string, number>>()
+
+    if (Array.isArray(matrixSnapshot?.rowIds) && Array.isArray(matrixSnapshot.matrix)) {
+      matrixSnapshot.rowIds.forEach((applicationId, rowIndex) => {
+        const row = matrixSnapshot.matrix?.[rowIndex]
+        if (!row) return
+        const scores: Record<string, number> = {}
+        snapshotKriteria.forEach((criterion, columnIndex) => {
+          if (row[columnIndex] !== undefined) {
+            scores[criterion.id] = Number(row[columnIndex])
+          }
+        })
+        snapshotScores.set(applicationId, scores)
+      })
+    }
+
+    if (snapshotScores.size === 0 && Array.isArray(snapshotInput)) {
+      for (const applicant of snapshotInput) {
+        snapshotScores.set(applicant.id, applicant.scores)
+      }
+    }
+
+    const { data: apps } = appIds.length
+      ? await supabase
+          .from("applications")
+          .select("id, user_id")
+          .in("id", appIds)
+      : { data: [] as Array<{ id: string; user_id: string }> }
 
     const userIds = (apps || []).map((a) => a.user_id)
-    const { data: profiles } = await supabase
-      .from("profiles")
-      .select("id, nama, nim, prodi")
-      .in("id", userIds)
+    const { data: profiles } = userIds.length
+      ? await supabase
+          .from("profiles")
+          .select("id, nama, nim, prodi")
+          .in("id", userIds)
+      : { data: [] as Array<{ id: string; nama: string | null; nim: string | null; prodi: string | null }> }
 
     const profileMap = new Map((profiles || []).map((p) => [p.id, p]))
     const appUserMap = new Map((apps || []).map((a) => [a.id, a.user_id]))
 
-    const { data: appValues } = await supabase
-      .from("application_values")
-      .select("application_id, criteria_id, skor")
-      .in("application_id", appIds)
+    const { data: appValues } = appIds.length && snapshotScores.size < appIds.length
+      ? await supabase
+          .from("application_values")
+          .select("application_id, criteria_id, skor")
+          .in("application_id", appIds)
+      : { data: [] as Array<{ application_id: string; criteria_id: string; skor: number | null }> }
 
     const rankings = (rawResults || []).map((res) => {
       const uId = appUserMap.get(res.application_id) || ""
       const prof = profileMap.get(uId)
       const thisVals = (appValues || []).filter((v) => v.application_id === res.application_id)
 
-      const scores: Record<string, number> = {}
+      const scores: Record<string, number> = { ...(snapshotScores.get(res.application_id) || {}) }
       for (const v of thisVals) {
-        scores[v.criteria_id] = Number(v.skor ?? 0)
+        if (scores[v.criteria_id] === undefined) {
+          scores[v.criteria_id] = Number(v.skor ?? 0)
+        }
       }
 
       return {
@@ -153,7 +191,6 @@ export async function GET(
     })
   } catch (err: unknown) {
     console.error("Error exporting Excel:", err)
-    const message = err instanceof Error ? err.message : "Internal Server Error"
-    return new NextResponse("Gagal menghasilkan file Excel: " + message, { status: 500 })
+    return new NextResponse("Gagal menghasilkan file Excel. Silakan coba lagi.", { status: 500 })
   }
 }

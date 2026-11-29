@@ -1,6 +1,5 @@
 import * as React from "react"
 import { notFound } from "next/navigation"
-import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -21,7 +20,6 @@ export default function PeriodCalculatePage({ params }: CalculatePageProps) {
 
 async function PeriodCalculateContent({ params }: CalculatePageProps) {
   const { id } = await params
-  await connection()
   const supabase = await createClient()
 
   // Fetch period, verified count, criteria, and runs concurrently

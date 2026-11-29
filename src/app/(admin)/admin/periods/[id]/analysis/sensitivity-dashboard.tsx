@@ -82,6 +82,7 @@ export function SensitivityDashboard({
 
   // Calculate total weight
   const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0)
+  const isWeightSumValid = Math.abs(totalWeight - 100) < 0.05
 
   // Reset to original weights
   const handleReset = () => {
@@ -93,16 +94,24 @@ export function SensitivityDashboard({
     toast.info("Bobot kriteria telah direset ke nilai resmi.")
   }
 
-  // Normalize weights to sum to 100%
+  // Normalize weights to sum to exact 100.0%
   const handleNormalize = () => {
-    if (totalWeight <= 0) return
+    if (totalWeight <= 0 || criteria.length === 0) return
     const normalized: Record<string, number> = {}
-    for (const c of criteria) {
-      const current = weights[c.id] || 0
-      normalized[c.id] = Number(((current / totalWeight) * 100).toFixed(1))
-    }
+    let runningSum = 0
+
+    criteria.forEach((c, idx) => {
+      if (idx === criteria.length - 1) {
+        normalized[c.id] = Number(Math.max(0, 100 - runningSum).toFixed(1))
+      } else {
+        const current = weights[c.id] || 0
+        const rounded = Number(((current / totalWeight) * 100).toFixed(1))
+        normalized[c.id] = rounded
+        runningSum = Number((runningSum + rounded).toFixed(1))
+      }
+    })
     setWeights(normalized)
-    toast.success("Bobot berhasil dinormalisasi otomatis menjadi 100%.")
+    toast.success("Bobot berhasil dinormalisasi otomatis menjadi 100.0%.")
   }
 
   // Handle single weight change
@@ -175,11 +184,15 @@ export function SensitivityDashboard({
 
   // Save current sensitivity as a simulation run
   const handleSaveSimulation = async () => {
+    if (!isWeightSumValid) {
+      toast.error("Total bobot harus tepat 100% sebelum menyimpan simulasi. Gunakan tombol Normalisasi.")
+      return
+    }
     try {
       setIsSaving(true)
-      const res = await runElectreCalculationAction(period.id, "simulation")
+      const res = await runElectreCalculationAction(period.id, "simulation", weights)
       if (res.success) {
-        toast.success("Hasil sensitivitas berhasil disimpan sebagai Run Simulasi.")
+        toast.success("Hasil sensitivitas dengan bobot simulasi berhasil disimpan.")
       } else {
         toast.error("Gagal menyimpan simulasi: " + res.error)
       }
@@ -290,14 +303,14 @@ export function SensitivityDashboard({
                   <div className="flex items-center gap-2">
                     <span
                       className={`font-mono font-bold text-sm ${
-                        Math.round(totalWeight) === 100
+                        isWeightSumValid
                           ? "text-emerald-600"
                           : "text-amber-600"
                       }`}
                     >
                       {totalWeight.toFixed(1)}%
                     </span>
-                    {Math.round(totalWeight) !== 100 && (
+                    {!isWeightSumValid && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -395,11 +408,13 @@ export function SensitivityDashboard({
             nim: a.nim,
             prodi: a.prodi,
             scores: a.scores,
+            metadata: a.metadata,
             electreRank: a.officialRank,
             electrePassed: a.officialPassed,
             electreNetScore: a.officialNetScore,
           }))}
           quota={period.kuota}
+          tieBreakOrder={period.tie_break_rules}
         />
       )}
     </div>

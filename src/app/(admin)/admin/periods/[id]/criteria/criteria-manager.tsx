@@ -118,11 +118,11 @@ const SCALE_PRESETS: PresetTemplate[] = [
     name: "💰 Penghasilan Orang Tua (5 Taraf)",
     description: "Rupiah per bulan (<1 Jt s/d >5 Jt)",
     scales: [
-      { label: "> Rp 5.000.000", nilai_min: "5000001", nilai_max: "100000000", skor: "1" },
-      { label: "Rp 3.500.000 - Rp 5.000.000", nilai_min: "3500001", nilai_max: "5000000", skor: "2" },
+      { label: "> Rp 5.000.000", nilai_min: "5000001", nilai_max: "100000000", skor: "5" },
+      { label: "Rp 3.500.000 - Rp 5.000.000", nilai_min: "3500001", nilai_max: "5000000", skor: "4" },
       { label: "Rp 2.000.000 - Rp 3.500.000", nilai_min: "2000001", nilai_max: "3500000", skor: "3" },
-      { label: "Rp 1.000.000 - Rp 2.000.000", nilai_min: "1000001", nilai_max: "2000000", skor: "4" },
-      { label: "< Rp 1.000.000", nilai_min: "0", nilai_max: "1000000", skor: "5" },
+      { label: "Rp 1.000.000 - Rp 2.000.000", nilai_min: "1000001", nilai_max: "2000000", skor: "2" },
+      { label: "< Rp 1.000.000", nilai_min: "0", nilai_max: "1000000", skor: "1" },
     ],
   },
   {
@@ -1401,6 +1401,9 @@ export function CriteriaManager({
                   />
                 </div>
               </div>
+              <p className="text-xs text-muted-foreground">
+                Skor skala mengikuti urutan nilai mentah (bukan nilai preferensi). Tipe benefit/cost menerapkan arah penilaian satu kali saat kalkulasi; untuk cost, nilai mentah yang lebih rendah lebih baik.
+              </p>
 
               <div className="space-y-1.5">
                 <Label htmlFor="crit-sumber">Sumber Pengisian</Label>
@@ -1571,7 +1574,7 @@ export function CriteriaManager({
                   placeholder="Contoh: 4 atau 5"
                 />
                 <span className="text-[11px] text-muted-foreground">
-                  Skor yang akan digunakan dalam matriks keputusan X algoritma ELECTRE.
+                  Skor ini adalah nilai terstandar dari nilai mentah dan masuk ke matriks X. Jangan membalik skor secara manual untuk kriteria cost; arah preferensi diterapkan oleh tipe kriteria.
                 </span>
               </div>
             </div>

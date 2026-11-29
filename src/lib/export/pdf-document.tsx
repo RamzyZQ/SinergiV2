@@ -213,7 +213,7 @@ export function ScholarshipPdfDocument({
           {/* Rows */}
           {awardees.map((item, idx) => (
             <View
-              key={item.nim || idx}
+              key={`${item.ranking}-${item.nim}-${idx}`}
               style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowEven : {}]}
             >
               <Text style={styles.colRank}>#{item.ranking}</Text>
